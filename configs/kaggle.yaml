@@ -1,0 +1,11 @@
+# The main experiment on a Kaggle notebook with 2x T4.
+# Only `runtime` may differ from base.yaml, so cache keys stay identical.
+extends: base.yaml
+
+runtime:
+  generator_device: "cuda:0"
+  verifier_device: "cuda:1"
+  cache_dir: /kaggle/working/cache
+  index_dir: /kaggle/working/index
+  trace_dir: /kaggle/working/traces
+  results_dir: /kaggle/working/results

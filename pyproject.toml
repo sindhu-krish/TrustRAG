@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "grounded_qa"
+version = "0.1.0"
+description = "Verify Before You Fix: claim-level selective correction and calibrated abstention for RAG QA with small open LLMs."
+readme = "README.md"
+requires-python = ">=3.10"
+# Each dependency is pinned to a single major version. Lower bounds are loose
+# enough for pip to find Python 3.10 wheels and to keep Kaggle's preinstalled torch.
+dependencies = [
+    "torch>=2.6,<3",
+    "transformers>=5.0,<6",
+    "accelerate>=1.2,<2",
+    "bitsandbytes>=0.46,<1",
+    "sentence-transformers>=6.0,<7",
+    "faiss-cpu>=1.9,<2",
+    "rank_bm25>=0.2.2,<0.3",
+    "datasets>=5.0,<6",
+    "pydantic>=2.8,<3",
+    "pyyaml>=6.0,<7",
+    "spacy>=3.8,<4",
+    "numpy>=2.0,<3",
+    "pandas>=2.2,<3",
+    "scikit-learn>=1.5,<2",
+    "matplotlib>=3.9,<4",
+    "tqdm>=4.66,<5",
+    "gradio>=6.0,<7",
+    "pytest>=9.0,<10",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["grounded_qa"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

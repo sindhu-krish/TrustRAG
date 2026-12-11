@@ -1,0 +1,262 @@
+"""Typed experiment configuration loaded from YAML.
+
+The YAML files are the single source of truth: fields have no defaults here, so
+a missing or misspelled key fails at load time instead of silently changing an
+experiment.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from string import Formatter
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from grounded_qa.utils.hashing import stable_hash
+
+Dtype = Literal["float16", "bfloat16", "float32"]
+
+TINY_MAX_EXAMPLES = 100
+
+
+class Section(BaseModel):
+    """Base for config sections: immutable, and unknown keys are errors."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+
+class DataConfig(Section):
+    """Which questions are used, and for what."""
+
+    dataset_name: str
+    dataset_config: str | None
+    calibration_split: str
+    eval_split: str
+    max_calibration_examples: int = Field(gt=0)
+    max_eval_examples: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _splits_are_disjoint(self) -> DataConfig:
+        if self.calibration_split == self.eval_split:
+            raise ValueError("calibration_split and eval_split must differ (data leakage)")
+        return self
+
+
+class IndexConfig(Section):
+    """Chunking and embedding. The query encoder is always the index encoder."""
+
+    embedder_name: str
+    query_prefix: str
+    passage_prefix: str
+    embed_batch_size: int = Field(gt=0)
+    chunk_words: int = Field(gt=0)
+    chunk_overlap: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _overlap_is_smaller_than_chunk(self) -> IndexConfig:
+        if self.chunk_overlap >= self.chunk_words:
+            raise ValueError("chunk_overlap must be smaller than chunk_words")
+        return self
+
+
+class RetrieverConfig(Section):
+    """Hybrid retrieval settings."""
+
+    mode: Literal["hybrid", "dense", "bm25"]
+    candidates_k: int = Field(gt=0)
+    top_k: int = Field(gt=0)
+    rrf_k: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _enough_candidates(self) -> RetrieverConfig:
+        if self.top_k > self.candidates_k:
+            raise ValueError("top_k must not exceed candidates_k")
+        return self
+
+
+class GeneratorConfig(Section):
+    """The small open LLM that writes drafts and repairs, and its prompts."""
+
+    model_name: str
+    load_in_4bit: bool
+    dtype: Dtype
+    max_input_tokens: int = Field(gt=0)
+    max_new_tokens: int = Field(gt=0)
+    temperature: float = Field(ge=0)
+    draft_prompt: str
+    repair_prompt: str
+
+    @field_validator("draft_prompt")
+    @classmethod
+    def _draft_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question", "evidence"})
+
+    @field_validator("repair_prompt")
+    @classmethod
+    def _repair_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question", "evidence", "claim"})
+
+
+class SplitterConfig(Section):
+    """Sentence-level claim splitting. Nested in `verifier`: it defines its input."""
+
+    spacy_model: str | None
+    min_claim_words: int = Field(ge=1)
+
+
+class VerifierConfig(Section):
+    """The external claim verifier. There is deliberately no LLM self-judge kind."""
+
+    kind: Literal["minicheck", "nli"]
+    model_name: str
+    dtype: Dtype
+    support_threshold: float = Field(ge=0, le=1)
+    batch_size: int = Field(gt=0)
+    max_input_tokens: int = Field(gt=0)
+    splitter: SplitterConfig
+
+
+class PolicyConfig(Section):
+    """What happens to unsupported claims."""
+
+    kind: Literal["selective", "delete", "regenerate", "none"]
+    max_repair_rounds: int = Field(ge=1)
+    repair_top_k: int = Field(gt=0)
+    on_failed_repair: Literal["delete", "keep"]
+
+
+class GateConfig(Section):
+    """When to answer and when to abstain."""
+
+    enabled: bool
+    threshold_source: Literal["calibrated", "fixed"]
+    min_supported_fraction: float = Field(ge=0, le=1)
+    target_risk: float = Field(gt=0, lt=1)
+
+
+class EvalConfig(Section):
+    """How answers are scored and how uncertainty is reported."""
+
+    correctness_metric: Literal["contains", "exact_match", "token_f1"]
+    token_f1_threshold: float = Field(gt=0, le=1)
+    num_bootstrap: int = Field(gt=0)
+    confidence_level: float = Field(gt=0, lt=1)
+    calibration_bins: int = Field(gt=0)
+
+
+class RuntimeConfig(Section):
+    """Where and how the run executes. Never part of a cache key."""
+
+    device: str = Field(pattern=r"^(auto|cpu|cuda(:\d+)?)$")
+    generator_device: str | None = Field(pattern=r"^(auto|cpu|cuda(:\d+)?)$")
+    verifier_device: str | None = Field(pattern=r"^(auto|cpu|cuda(:\d+)?)$")
+    seed: int = Field(ge=0, lt=2**32)
+    deterministic: bool
+    tiny_mode: bool
+    cache_enabled: bool
+    cache_dir: Path
+    index_dir: Path
+    trace_dir: Path
+    results_dir: Path
+
+
+class Config(Section):
+    """Complete configuration of one experiment."""
+
+    data: DataConfig
+    index: IndexConfig
+    retriever: RetrieverConfig
+    generator: GeneratorConfig
+    verifier: VerifierConfig
+    policy: PolicyConfig
+    gate: GateConfig
+    eval: EvalConfig
+    runtime: RuntimeConfig
+
+    @model_validator(mode="after")
+    def _verifier_is_external(self) -> Config:
+        if self.generator.model_name.lower() == self.verifier.model_name.lower():
+            raise ValueError("the generator LLM must not be its own verifier")
+        return self
+
+    @model_validator(mode="after")
+    def _quantization_has_a_gpu(self) -> Config:
+        device = self.runtime.generator_device or self.runtime.device
+        if self.generator.load_in_4bit and device == "cpu":
+            raise ValueError("generator.load_in_4bit needs a CUDA device")
+        return self
+
+    @model_validator(mode="after")
+    def _tiny_mode_is_tiny(self) -> Config:
+        largest = max(self.data.max_calibration_examples, self.data.max_eval_examples)
+        if self.runtime.tiny_mode and largest > TINY_MAX_EXAMPLES:
+            raise ValueError(f"tiny_mode allows at most {TINY_MAX_EXAMPLES} examples per split")
+        return self
+
+    def experiment_hash(self) -> str:
+        """Identify the experiment: every section but `runtime`, plus the seed."""
+        experiment = self.model_dump(mode="json", exclude={"runtime"})
+        return stable_hash({"experiment": experiment, "seed": self.runtime.seed})
+
+
+def load_config(path: str | Path, overrides: Sequence[str] = ()) -> Config:
+    """Load a YAML config.
+
+    Args:
+        path: YAML file. Its optional top-level `extends` key names a parent
+            file, relative to this one, that it is merged on top of.
+        overrides: `section.key=value` strings applied last. Values are parsed
+            as YAML, so `policy.kind=delete` and `gate.enabled=false` both work.
+    """
+    raw = _load_raw(Path(path), seen=())
+    for override in overrides:
+        raw = deep_merge(raw, _parse_override(override))
+    return Config.model_validate(raw)
+
+
+def deep_merge(base: Mapping[str, Any], update: Mapping[str, Any]) -> dict[str, Any]:
+    """Return `base` with `update` merged in. Nested mappings merge, others replace."""
+    merged = dict(base)
+    for key, value in update.items():
+        current = merged.get(key)
+        if isinstance(current, Mapping) and isinstance(value, Mapping):
+            merged[key] = deep_merge(current, value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _load_raw(path: Path, seen: tuple[Path, ...]) -> dict[str, Any]:
+    """Read one YAML file and resolve its `extends` chain."""
+    path = path.resolve()
+    if path in seen:
+        raise ValueError(f"circular `extends` in config: {path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"config must be a YAML mapping: {path}")
+    parent = raw.pop("extends", None)
+    if parent is None:
+        return raw
+    return deep_merge(_load_raw(path.parent / parent, (*seen, path)), raw)
+
+
+def _parse_override(override: str) -> dict[str, Any]:
+    """Turn `a.b=value` into `{"a": {"b": value}}`."""
+    dotted, separator, value = override.partition("=")
+    if not separator or not dotted.strip():
+        raise ValueError(f"override must look like section.key=value, got {override!r}")
+    nested: Any = yaml.safe_load(value)
+    for key in reversed(dotted.strip().split(".")):
+        nested = {key: nested}
+    return nested
+
+
+def _require_fields(prompt: str, expected: set[str]) -> str:
+    """Check that a prompt template has exactly the expected placeholders."""
+    found = {name for _, name, _, _ in Formatter().parse(prompt) if name is not None}
+    if found != expected:
+        raise ValueError(f"prompt needs the placeholders {sorted(expected)}, found {sorted(found)}")
+    return prompt

@@ -1,0 +1,50 @@
+# CPU smoke test: very small models and a few dozen examples.
+# For checking that the code runs. Its numbers are not results.
+extends: base.yaml
+
+data:
+  dataset_name: rajpurkar/squad_v2   # 18 MB, and includes unanswerable questions
+  dataset_config: squad_v2
+  max_calibration_examples: 24
+  max_eval_examples: 24
+
+index:
+  embedder_name: sentence-transformers/all-MiniLM-L6-v2
+  query_prefix: ""
+  embed_batch_size: 16
+
+retriever:
+  candidates_k: 10
+  top_k: 3
+
+generator:
+  model_name: Qwen/Qwen2.5-0.5B-Instruct
+  load_in_4bit: false
+  dtype: float32
+  max_input_tokens: 1024
+  max_new_tokens: 64
+
+verifier:
+  kind: nli
+  model_name: cross-encoder/nli-deberta-v3-xsmall
+  batch_size: 4
+  max_input_tokens: 512
+  splitter:
+    spacy_model: null     # rule-based sentence splitter, no model download
+
+policy:
+  repair_top_k: 3
+
+gate:
+  threshold_source: fixed # 24 examples are too few to calibrate on
+
+eval:
+  num_bootstrap: 100
+
+runtime:
+  device: cpu
+  tiny_mode: true
+  cache_dir: data/tiny/cache
+  index_dir: data/tiny/index
+  trace_dir: traces/tiny
+  results_dir: data/tiny/results

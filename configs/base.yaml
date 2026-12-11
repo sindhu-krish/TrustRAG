@@ -1,0 +1,99 @@
+# Main experiment. The 4-bit generator needs a CUDA GPU (see configs/kaggle.yaml).
+#
+# Rule: everything that changes WHAT is computed lives in the first eight sections.
+# `runtime` only holds WHERE and HOW it runs, and is never part of a cache key.
+
+data:
+  dataset_name: hotpotqa/hotpot_qa
+  dataset_config: distractor
+  # The gate is calibrated on `calibration_split` and never on `eval_split`.
+  calibration_split: train
+  eval_split: validation
+  max_calibration_examples: 500
+  max_eval_examples: 1000
+
+index:
+  embedder_name: BAAI/bge-small-en-v1.5
+  query_prefix: "Represent this sentence for searching relevant passages: "
+  passage_prefix: ""
+  embed_batch_size: 64
+  chunk_words: 120
+  chunk_overlap: 20
+
+retriever:
+  mode: hybrid            # hybrid | dense | bm25
+  candidates_k: 50        # taken from each retriever before fusion
+  top_k: 5
+  rrf_k: 60               # reciprocal rank fusion constant
+
+generator:
+  model_name: Qwen/Qwen2.5-7B-Instruct
+  load_in_4bit: true
+  dtype: float16          # T4 GPUs have no native bfloat16
+  max_input_tokens: 4096
+  max_new_tokens: 256
+  temperature: 0.0        # 0 means greedy decoding
+  draft_prompt: |
+    Answer the question using only the numbered passages below.
+    Write short, factual sentences and end each one with the number of the
+    passage that supports it, for example [2].
+
+    Passages:
+    {evidence}
+
+    Question: {question}
+    Answer:
+  repair_prompt: |
+    The sentence below is not supported by its sources. Rewrite it as one
+    sentence that the numbered passages support, ending with a citation such
+    as [1]. If the passages do not support any version of it, reply NONE.
+
+    Passages:
+    {evidence}
+
+    Question: {question}
+    Sentence: {claim}
+    Rewritten sentence:
+
+verifier:
+  kind: minicheck         # minicheck | nli
+  model_name: lytang/MiniCheck-Flan-T5-Large
+  dtype: float32          # T5 models can overflow in float16
+  support_threshold: 0.5
+  batch_size: 16
+  max_input_tokens: 2048
+  splitter:
+    spacy_model: en_core_web_sm
+    min_claim_words: 3
+
+policy:
+  kind: selective         # selective | delete | regenerate | none
+  max_repair_rounds: 1
+  repair_top_k: 5
+  on_failed_repair: delete  # delete | keep
+
+gate:
+  enabled: true
+  threshold_source: calibrated  # calibrated | fixed
+  min_supported_fraction: 0.5   # used when threshold_source is `fixed`
+  target_risk: 0.2              # max error rate among answered calibration questions
+
+eval:
+  correctness_metric: contains  # contains | exact_match | token_f1
+  token_f1_threshold: 0.5       # used when correctness_metric is `token_f1`
+  num_bootstrap: 1000
+  confidence_level: 0.95
+  calibration_bins: 10
+
+runtime:
+  device: cuda            # auto | cpu | cuda | cuda:N
+  generator_device: null  # null means: use `device`
+  verifier_device: null
+  seed: 13
+  deterministic: true
+  tiny_mode: false
+  cache_enabled: true     # turn off when measuring latency
+  cache_dir: data/cache
+  index_dir: data/index
+  trace_dir: traces
+  results_dir: data/results

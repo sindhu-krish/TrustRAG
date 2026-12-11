@@ -1,0 +1,19 @@
+# Datasets, indexes, caches and results
+data/*
+!data/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+
+# Notebooks and demo
+.ipynb_checkpoints/
+.gradio/
+
+# Secrets
+.env

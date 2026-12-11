@@ -1,0 +1,93 @@
+# grounded_qa
+
+Research code for "Verify Before You Fix: Claim-Level Selective Correction and
+Calibrated Abstention for Retrieval-Augmented QA with Small Open LLMs".
+
+## Goal
+
+Show that a small open LLM gives more reliable RAG answers when an external
+verifier checks each claim, only the unsupported claims are repaired, and the
+system abstains when too few claims are supported.
+
+The key metric beyond accuracy is **harm rate**: of the questions whose draft was
+correct, the share whose corrected answer is wrong. It is measured before the
+gate. Abstaining on a correct answer is reported separately, as over-abstention.
+
+## The rule that must never be broken
+
+**The LLM must NEVER be used as its own correctness judge in the main method.**
+
+- The generator only writes text. It does not score, verify, rank or rate its
+  confidence in answers or claims.
+- Support scores come only from the external verifier (MiniCheck or NLI).
+- Every repaired claim goes back through that verifier before it is accepted.
+- `Config` rejects a verifier that is the same model as the generator. Do not
+  weaken that check.
+- If a paper baseline needs LLM self-judging, build it as a separate, clearly
+  named baseline that the main method never imports.
+
+## Architecture
+
+```
+offline:  documents -> chunks -> index (FAISS + BM25)
+
+online:   question
+            -> hybrid retriever    pipeline/retriever.py
+            -> generator           pipeline/generator.py   cited draft
+            -> claim splitter      pipeline/splitter.py    one claim per sentence
+            -> verifier            pipeline/verifier.py    external model
+            -> correction policy   pipeline/policies.py    keep / repair / delete
+            -> answer gate         pipeline/gate.py        answer or abstain
+            -> output
+
+around it: trace logger (utils/trace.py), eval harness (eval/)
+```
+
+- `types.py` holds the data passed between stages. `pipeline/runner.py` wires
+  the stages together.
+- Stages depend on abstract base classes, so tests can pass in fakes.
+- The correction policies are the experimental variable. `selective` is the
+  method; `none`, `delete` and `regenerate` are baselines.
+
+## Research invariants
+
+- Fit the gate threshold on the calibration split only, never on the eval split.
+- The pipeline never receives gold answers.
+- The gate divides supported claims by the number of claims in the **draft**.
+  Deleted claims count as unsupported. Otherwise deletion makes every answer look
+  fully supported and the gate never abstains.
+- Supported claims keep their exact wording in the selective policy.
+- Cached calls make latencies meaningless. Measure latency with
+  `--set runtime.cache_enabled=false`.
+- Results from `tiny.yaml` only show that the code runs. Never report them.
+
+## Coding conventions
+
+- Python 3.10+. Type hints on every function, docstrings on every public one.
+- Small pure functions. Keep I/O and model loading at the edges.
+- No hard-coded paths, model names, thresholds or prompts: everything comes from
+  the YAML config. Fields have no defaults in `config.py`, so add each new key to
+  `configs/base.yaml` too.
+- Settings that change results go in their own section. Paths, devices and other
+  execution details go in `runtime`, which is never part of a cache key.
+- Cache model calls with `DiskCache`. The key must cover every input: include the
+  index fingerprint for retrieval and the seed for sampled generation. Bump
+  `CACHE_VERSION` when a code change makes old entries wrong.
+- Raise errors instead of silently falling back. Metrics return None, not 0, when
+  they are undefined.
+- Unit tests run offline on CPU and download nothing.
+
+## Commands
+
+```
+python -m pytest
+python scripts/check_config.py --config configs/tiny.yaml
+python scripts/build_index.py --config configs/tiny.yaml
+python scripts/calibrate_gate.py --config configs/base.yaml
+python scripts/evaluate.py --config configs/tiny.yaml --set policy.kind=delete
+```
+
+## Status
+
+Config, utils and data types work. Pipeline, indexing, eval and demo are
+interfaces that raise `NotImplementedError`; search for `TODO`.
