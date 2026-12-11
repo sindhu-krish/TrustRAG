@@ -70,14 +70,13 @@ caches outside it. Create the environment elsewhere, and move the caches with
 
 ## Setup: Kaggle (2x T4, 4-bit)
 
-1. Push this project to a Git repository that Kaggle can reach.
+1. Push your latest changes to GitHub: the notebook clones the repository from there.
 2. Create a notebook. In its settings choose **GPU T4 x2** and turn **Internet** on.
    Kaggle asks for a verified phone number for both.
-3. Import `notebooks/kaggle_quickstart.ipynb`, or run these cells. Replace
-   `<your-repo-url>`.
+3. Import `notebooks/kaggle_quickstart.ipynb`, or run these cells:
 
 ```
-!git clone <your-repo-url> /kaggle/working/grounded_qa
+!git clone https://github.com/sindhu-krish/TrustRAG.git /kaggle/working/grounded_qa
 %cd /kaggle/working/grounded_qa
 !pip install -q -e .
 !python -m spacy download en_core_web_sm
