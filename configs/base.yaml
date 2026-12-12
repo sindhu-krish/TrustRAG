@@ -150,15 +150,22 @@ policy:
   reretrieval: true
   query_with_question: true
   repair: true
+  repair_requires_citation: true  # a rewrite must cite a passage that supports it
   max_repairs: 1          # rewrite attempts per unsupported claim
   repair_top_k: 5
 
 gate:
   enabled: true
+  # support_fraction: supported and repaired claims over the draft's claims (the
+  # method). model_confidence: the draft's geometric-mean token probability, the
+  # model's own confidence (a baseline; never the main method).
+  signal: support_fraction
+  record_model_confidence: true # score every draft, so both gates can be compared
   threshold_source: calibrated  # calibrated | fixed
-  min_supported_fraction: 0.5   # used when threshold_source is `fixed`
+  fixed_threshold: 0.5          # used when threshold_source is `fixed`
   target_risk: 0.2              # max error rate among answered questions
   risk_confidence: 0.9          # the risk's upper bound holds with this probability
+  abstention_message: "I don't have enough evidence to answer this reliably."
 
 eval:
   correctness_metric: contains  # contains | exact_match | token_f1

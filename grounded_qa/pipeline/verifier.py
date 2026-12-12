@@ -30,7 +30,7 @@ from grounded_qa.config import Config, VerifierConfig
 from grounded_qa.pipeline.splitter import regex_sentences
 from grounded_qa.types import Claim, Passage, PassageScore, SupportLabel, VerificationResult
 from grounded_qa.utils.cache import DiskCache
-from grounded_qa.utils.device import resolve_device
+from grounded_qa.utils.device import gpu_memory_report, resolve_device
 
 NAMESPACE = "verify"
 Pair = tuple[str, str]  # (premise, claim)
@@ -277,6 +277,7 @@ class HFVerifier(Verifier):
         """The model, loaded on first use."""
         if self._model is None:
             self._model = self.load_model().eval()
+            gpu_memory_report(f"verifier {self.config.model_name}")
         return self._model
 
     @abstractmethod

@@ -1,0 +1,35 @@
+# The main experiment on a Kaggle notebook with 2x T4 (15 GiB each).
+#
+# The models are those of base.yaml, restated here so the run's setup can be read in
+# one place. Only `runtime` differs from base.yaml, so the experiment hash, the cache
+# keys and the index folder are the same as with kaggle.yaml.
+#
+# Memory plan (estimates; every model load logs the real numbers):
+#   cuda:0  Qwen2.5-7B-Instruct, 4-bit NF4        ~5.5 GiB weights, ~1-2 GiB at 4k context
+#   cuda:1  MiniCheck-Flan-T5-Large, float32      ~3.1 GiB
+#           bge-reranker-base, float32            ~1.1 GiB
+#           bge-small-en-v1.5 (query embedder)    ~0.1 GiB
+# Both cards keep more than half their memory free, so no model is unloaded
+# between stages: each loads once, on first use, and stays.
+extends: kaggle.yaml
+
+index:
+  embedder_name: BAAI/bge-small-en-v1.5
+
+retriever:
+  reranker_model: BAAI/bge-reranker-base
+
+generator:
+  model_name: Qwen/Qwen2.5-7B-Instruct
+  load_in_4bit: true
+  dtype: float16
+
+verifier:
+  kind: minicheck
+  model_name: lytang/MiniCheck-Flan-T5-Large
+  dtype: float32
+
+runtime:
+  device: "cuda:1"            # embedder and reranker, beside the verifier
+  generator_device: "cuda:0"  # the generator has a card to itself
+  verifier_device: "cuda:1"

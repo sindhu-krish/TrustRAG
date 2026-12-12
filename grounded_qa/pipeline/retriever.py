@@ -9,6 +9,7 @@ from grounded_qa.config import RetrieverConfig
 from grounded_qa.indexing.index import PassageIndex
 from grounded_qa.types import ScoredPassage
 from grounded_qa.utils.cache import DiskCache
+from grounded_qa.utils.device import gpu_memory_report
 
 # Scores (query, passage text) pairs: higher means more relevant.
 Reranker = Callable[[str, Sequence[str]], list[float]]
@@ -93,6 +94,7 @@ def load_reranker(model_name: str, device: str, batch_size: int, max_tokens: int
     from sentence_transformers import CrossEncoder  # Slow to import.
 
     model = CrossEncoder(model_name, device=device, max_length=max_tokens)
+    gpu_memory_report(f"reranker {model_name}")
 
     def score(query: str, texts: Sequence[str]) -> list[float]:
         pairs = [(query, text) for text in texts]

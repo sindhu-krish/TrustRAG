@@ -35,6 +35,7 @@ from grounded_qa.types import (
     Generation,
     Passage,
     RepairAttempt,
+    RepairOutcome,
     ScoredPassage,
     VerificationResult,
 )
@@ -199,7 +200,8 @@ class SelectiveRepair(CorrectionPolicy):
        passages that support it.
     2. Else, if `repair`: ask the generator to rewrite the sentence from the
        passages, up to `max_repairs` times, each time from the last failed
-       version. Accept the first rewrite the verifier supports.
+       version. Accept the first rewrite the verifier supports, and, with
+       `repair_requires_citation`, only if a passage it cites supports it.
     3. Else delete the claim.
 
     Added passages go after the draft's, so its citation numbers stay valid, and
@@ -312,10 +314,25 @@ class SelectiveRepair(CorrectionPolicy):
         shown = [hit.passage.passage_id for hit in evidence[: proposal.passages_used]]
         rewrite = parse_rewrite(proposal.text, claim, shown)
         if rewrite is None:
-            return RepairAttempt(proposal=proposal, claim=None, verification=None, accepted=False)
+            return RepairAttempt(
+                proposal=proposal,
+                claim=None,
+                verification=None,
+                accepted=False,
+                outcome="no_rewrite",
+            )
         check = verifier.verify(rewrite, plain(evidence))
+        outcome: RepairOutcome = "accepted"
+        if not check.supported:
+            outcome = "unsupported"
+        elif self.config.repair_requires_citation and not check.supported_by_citation:
+            outcome = "uncited"  # Supported, but not by any passage it cites.
         return RepairAttempt(
-            proposal=proposal, claim=rewrite, verification=check, accepted=check.supported
+            proposal=proposal,
+            claim=rewrite,
+            verification=check,
+            accepted=outcome == "accepted",
+            outcome=outcome,
         )
 
     def log(

@@ -100,3 +100,11 @@ def test_deep_merge_leaves_its_inputs_unchanged() -> None:
     base = {"a": {"x": 1, "y": 2}, "b": 3}
     assert deep_merge(base, {"a": {"y": 5}}) == {"a": {"x": 1, "y": 5}, "b": 3}
     assert base == {"a": {"x": 1, "y": 2}, "b": 3}
+
+
+def test_main_config_only_moves_models_between_devices() -> None:
+    configs = Path(__file__).parent.parent / "configs"
+    main = load_config(configs / "main.yaml")
+    kaggle = load_config(configs / "kaggle.yaml")
+    assert main.experiment_hash() == kaggle.experiment_hash()
+    assert (main.runtime.generator_device, main.runtime.verifier_device) == ("cuda:0", "cuda:1")

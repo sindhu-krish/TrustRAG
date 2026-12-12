@@ -397,3 +397,44 @@ def test_parse_rewrite_keeps_the_claim_position_and_resolves_citations() -> None
     assert (parsed.claim_id, parsed.sentence_index, parsed.bullet) == (4, 7, True)
     assert parsed.cited_passage_ids == ("b",)
     assert (parsed.citations, parsed.invalid_citations) == ((2, 5), (5,))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The Seine flows through Paris.",  # No citation at all.
+        "The Seine flows through Paris [1].",  # Cites a passage that does not support it.
+        "The Seine flows through Paris [7].",  # Cites a number that names no passage.
+    ],
+)
+def test_a_supported_rewrite_without_a_supporting_citation_is_rejected(reply: str) -> None:
+    result, _, _ = run(SelectiveRepair(policy_config()), FakeRetriever(), FakeGenerator([reply]))
+    fixed = result.actions[1]
+    assert fixed.action is ClaimAction.DELETED
+    (attempt,) = fixed.attempts
+    assert attempt.verification is not None and attempt.verification.supported
+    assert (attempt.accepted, attempt.outcome) == (False, "uncited")
+
+
+def test_the_citation_requirement_can_be_switched_off() -> None:
+    config = policy_config(repair_requires_citation=False)
+    generator = FakeGenerator(["The Seine flows through Paris."])
+    result, _, _ = run(SelectiveRepair(config), FakeRetriever(), generator)
+    assert result.actions[1].action is ClaimAction.REPAIRED
+    assert result.actions[1].attempts[0].outcome == "accepted"
+
+
+def test_an_uncited_rewrite_leaves_room_for_another_attempt() -> None:
+    generator = FakeGenerator(
+        ["The Seine flows through Paris.", "The Seine flows through Paris [2]."]
+    )
+    result, _, _ = run(SelectiveRepair(policy_config(max_repairs=2)), FakeRetriever(), generator)
+    fixed = result.actions[1]
+    assert fixed.action is ClaimAction.REPAIRED
+    assert [a.outcome for a in fixed.attempts] == ["uncited", "accepted"]
+
+
+def test_attempt_outcomes_are_logged() -> None:
+    generator = FakeGenerator(["The Seine is in Lyon [2].", "NONE"])
+    result, _, _ = run(SelectiveRepair(policy_config(max_repairs=3)), FakeRetriever(), generator)
+    assert [a.outcome for a in result.actions[1].attempts] == ["unsupported", "no_rewrite"]

@@ -24,6 +24,7 @@ from grounded_qa.types import (
     Generation,
     PassageScore,
     PipelineResult,
+    RepairAttempt,
     SupportLabel,
     VerificationResult,
 )
@@ -119,3 +120,13 @@ def test_pipeline_result_survives_json() -> None:
     for result in (make_result("Paris."), make_result(None)):
         assert PipelineResult.model_validate_json(result.model_dump_json()) == result
     assert make_result("Paris.").completion_tokens == 3
+
+
+def test_old_repair_attempts_get_an_outcome() -> None:
+    proposal = Generation(text="NONE", prompt_tokens=1, completion_tokens=1, passages_used=0)
+    old = {"proposal": proposal, "claim": None, "verification": None, "accepted": False}
+    assert RepairAttempt.model_validate(old).outcome == "no_rewrite"
+    with pytest.raises(ValidationError, match="accepted exactly"):
+        RepairAttempt(
+            proposal=proposal, claim=None, verification=None, accepted=True, outcome="no_rewrite"
+        )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, replace
 from enum import Enum
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -208,13 +208,44 @@ class ClaimAction(str, Enum):
     UNCHANGED = "unchanged"  # Unsupported, but the policy does not correct (`none`).
 
 
+RepairOutcome = Literal["accepted", "no_rewrite", "unsupported", "uncited"]
+
+
 class RepairAttempt(Record):
-    """One generator rewrite of a claim and the verifier's judgement of it."""
+    """One generator rewrite of a claim and the verifier's judgement of it.
+
+    `outcome` says why it was accepted or not: `no_rewrite` (NONE or an empty
+    reply), `unsupported` (the verifier rejects it), or `uncited` (supported, but
+    by no passage it cites, when `policy.repair_requires_citation` is on).
+    """
 
     proposal: Generation  # The generator's raw reply.
     claim: Claim | None  # The parsed rewrite; None when the reply was NONE or empty.
     verification: VerificationResult | None  # None when there was nothing to verify.
     accepted: bool
+    outcome: RepairOutcome
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_outcome(cls, data: Any) -> Any:
+        # Traces from before `outcome` existed had no citation requirement.
+        if isinstance(data, dict) and "outcome" not in data:
+            if data.get("accepted"):
+                outcome = "accepted"
+            elif data.get("claim") is None:
+                outcome = "no_rewrite"
+            else:
+                outcome = "unsupported"
+            return {**data, "outcome": outcome}
+        return data
+
+    @model_validator(mode="after")
+    def _consistent(self) -> RepairAttempt:
+        if self.accepted != (self.outcome == "accepted"):
+            raise ValueError("accepted exactly when the outcome is accepted")
+        if (self.outcome == "no_rewrite") != (self.claim is None):
+            raise ValueError("only an attempt without a rewrite has no claim")
+        return self
 
 
 class ActionLog(Record):
@@ -286,12 +317,16 @@ class CorrectionResult(Record):
         return self
 
 
+GateSignal = Literal["support_fraction", "model_confidence"]
+
+
 class GateDecision(Record):
     """Whether to answer, and the numbers behind the decision."""
 
     answer: bool
-    confidence: float = Field(ge=0, le=1)
+    confidence: float = Field(ge=0, le=1)  # The value of `signal`.
     threshold: float = Field(ge=0, le=1)
+    signal: GateSignal = "support_fraction"  # Traces from before this field used it.
 
 
 Method = Literal["no_rag", "vanilla_rag", "verified_rag"]
@@ -316,18 +351,39 @@ class PipelineResult(Record):
     method: Method
     passages: tuple[ScoredPassage, ...]  # Those in the prompt; empty for no_rag.
     draft: Generation
-    final_answer: str | None  # None when the system abstains.
+    draft_answer: str  # The draft's text: the answer before correction and the gate.
+    final_answer: str | None  # The answer after both; None when the system abstains.
     stage_seconds: dict[str, float]
     cache_hits: int = Field(ge=0)  # Latencies are only real when this is 0.
     claims: tuple[Claim, ...] = ()  # The draft's claims, for verified_rag.
     verifications: tuple[VerificationResult, ...] = ()  # One per draft claim.
     correction: CorrectionResult | None = None
-    support_fraction: float | None = Field(default=None, ge=0, le=1)  # The gate's input.
+    # The gate's signals, for verified_rag. See `pipeline/gate.py`.
+    support_fraction: float | None = Field(default=None, ge=0, le=1)
+    mean_support_score: float | None = Field(default=None, ge=0, le=1)
+    model_logprob: float | None = Field(default=None, le=0)  # Mean over draft tokens.
+    model_confidence: float | None = Field(default=None, ge=0, le=1)  # exp(model_logprob)
     decision: GateDecision | None = None
+    # What the user sees: the answer, or the abstention message. None for both while
+    # a calibrated gate has not decided yet, and in traces from before these fields.
+    abstained: bool | None = None
+    output: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fill_draft_answer(cls, data: Any) -> Any:
+        # Traces from before `draft_answer` existed: it is the draft's text.
+        if isinstance(data, dict) and "draft_answer" not in data and "draft" in data:
+            draft = data["draft"]
+            text = draft.text if isinstance(draft, Generation) else draft["text"]
+            return {**data, "draft_answer": text}
+        return data
 
     @model_validator(mode="after")
     def _verified_rag_is_complete(self) -> PipelineResult:
         verified = self.method == "verified_rag"
+        if self.draft_answer != self.draft.text:
+            raise ValueError("draft_answer must be the draft's text")
         if verified != (self.correction is not None) or verified != (
             self.support_fraction is not None
         ):
@@ -338,6 +394,14 @@ class PipelineResult(Record):
             raise ValueError("only verified_rag has a gate decision")
         if self.decision is not None and not self.decision.answer and self.final_answer is not None:
             raise ValueError("a withheld answer must have final_answer None")
+        if (self.model_logprob is None) != (self.model_confidence is None):
+            raise ValueError("model_logprob and model_confidence come together")
+        if self.abstained is True and self.final_answer is not None:
+            raise ValueError("an abstention has final_answer None")
+        if self.abstained is False and self.output != self.final_answer:
+            raise ValueError("an answer's output is the final answer")
+        if (self.abstained is None) != (self.output is None):
+            raise ValueError("output is set exactly when abstained is")
         return self
 
     @property

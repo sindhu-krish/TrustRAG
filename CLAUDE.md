@@ -25,6 +25,10 @@ gate. Abstaining on a correct answer is reported separately, as over-abstention.
   weaken that check.
 - If a paper baseline needs LLM self-judging, build it as a separate, clearly
   named baseline that the main method never imports.
+- `gate.signal: model_confidence` (`grounded_qa/ablations/model_confidence.py`, the
+  draft's mean token log-probability) is a baseline gate for comparison, never the
+  method's gate. The runner imports it lazily, only when `gate.record_model_confidence`
+  is on.
 - `verifier.kind: llm_judge` (`grounded_qa/ablations/llm_judge.py`) is an ablation,
   never the main method. Its judge must come from another family than the
   generator: `Config` checks the names and the class checks `model_type`. A test
@@ -66,6 +70,12 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   search stops at the first failure (fixed-sequence testing), so no multiple-testing
   correction is needed. Answering an unanswerable question counts as an error. If no
   threshold meets the target, calibration fails; it never falls back to a default.
+- All policies of an experiment correct the SAME draft: `run_experiment.py` drafts,
+  splits and verifies each question once (`Pipeline.run_policies`). Every trace keeps
+  `draft_answer` and `final_answer`; `output` is what the user sees, the answer or
+  `gate.abstention_message`.
+- `configs/main.yaml` must keep the experiment hash of `kaggle.yaml`: only `runtime`
+  may differ. A test checks it.
 - A fitted threshold applies only to eval traces of the experiment it was fitted on
   (same experiment hash), never to calibration traces.
 - The pipeline never receives gold answers.
@@ -81,7 +91,9 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 - Supported claims keep their exact wording in the selective policy, and it never
   re-verifies, re-retrieves for or repairs them. A claim re-retrieval supports keeps
   its wording too; only its citations change.
-- A repair is accepted only when the external verifier supports the rewrite. At most
+- A repair is accepted only when the external verifier supports the rewrite and,
+  with `policy.repair_requires_citation` (on in base.yaml), a passage the rewrite cites
+  supports it. Each attempt logs its `outcome`. At most
   `policy.max_repairs` rewrites per claim; a NONE reply ends the attempts.
 - The `rewrite` baseline's prompt holds the question, passages and draft only, never
   a verifier score or label. Its answer is verified afterwards, for reporting only.
@@ -134,6 +146,7 @@ python scripts/check_config.py --config configs/tiny.yaml
 python scripts/build_index.py --config configs/tiny.yaml
 python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
 python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20
+python scripts/run_experiment.py --config configs/tiny.yaml --datasets popqa,squad_v2 --policies none,rewrite,selective --n 10
 python scripts/calibrate_gate.py --config configs/tiny.yaml traces/tiny/verified_rag-*_calibration_*.jsonl
 python scripts/evaluate.py traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
@@ -146,8 +159,8 @@ reranking, the generator, the `no_rag` and `vanilla_rag` baselines with traces a
 answer metrics (EM, token F1, contains), sentence-level claim splitting, and claim
 verification (MiniCheck, NLI, and the LLM judge ablation), verifier validation, and the
 correction policies (`none`, `rewrite`, `selective` with its ablation flags), the
-support-fraction gate, `verified_rag`, which wires them together, and fitting the
-gate threshold. With a calibrated threshold, runs record `support_fraction` and leave
+support-fraction gate (and the model-confidence baseline gate), `verified_rag`,
+which wires them together, `run_experiment.py`, and fitting the gate threshold. With a calibrated threshold, runs record `support_fraction` and leave
 `decision` None; `calibrate_gate.py` fits the thresholds on calibration traces and
 `evaluate.py --gate` applies them. Still interfaces that raise `NotImplementedError`:
 atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, the

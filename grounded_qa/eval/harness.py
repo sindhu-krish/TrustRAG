@@ -9,12 +9,38 @@ from typing import Literal
 
 from pydantic import Field
 
-from grounded_qa.config import Config
+from grounded_qa.config import Config, DatasetName
+from grounded_qa.data import get_loader
+from grounded_qa.data.registry import Purpose, split_and_limit
 from grounded_qa.eval.metrics import judge
-from grounded_qa.pipeline.gate import fit_threshold
-from grounded_qa.types import GateDecision, Record, TraceRecord
+from grounded_qa.pipeline.gate import fit_threshold, signal_value
+from grounded_qa.types import GateDecision, GateSignal, QAExample, Record, TraceRecord
 from grounded_qa.utils.files import atomic_path
 from grounded_qa.utils.hashing import to_json
+
+
+def select_examples(
+    config: Config, dataset: DatasetName, n: int, purpose: Purpose
+) -> list[QAExample]:
+    """Return the first n sampled questions of one split of a dataset in the index."""
+    if dataset not in config.data.datasets:
+        raise SystemExit(
+            f"{dataset} is not in data.datasets, so its passages are not in the index. "
+            f"Add it to the config and run scripts/build_index.py first."
+        )
+    loader = get_loader(config.data, dataset)
+    split, limit = split_and_limit(config.data, loader.source, purpose)
+    if n > limit:
+        raise SystemExit(f"--n {n} is above the {purpose} limit ({limit}) in data")
+    return loader.load(split, n, config.runtime.seed)
+
+
+def trace_path(config: Config, method: str, dataset: str, purpose: Purpose = "eval") -> Path:
+    """Name traces by method, policy, dataset, split and experiment, so runs never mix."""
+    label = f"{method}-{config.policy.kind}" if method == "verified_rag" else method
+    split = "" if purpose == "eval" else f"_{purpose}"
+    name = f"{label}_{dataset}{split}_{config.experiment_hash()[:10]}.jsonl"
+    return config.runtime.trace_dir / name
 
 
 class DatasetThreshold(Record):
@@ -33,6 +59,8 @@ class GateCalibration(Record):
 
     experiment_hash: str  # Of the calibration traces; eval traces must match it.
     policy: str
+    signal: GateSignal
+    abstention_message: str
     correctness_metric: str
     target_risk: float = Field(gt=0, lt=1)
     risk_confidence: float = Field(gt=0, lt=1)
@@ -51,8 +79,9 @@ def answer_before_gate(record: TraceRecord) -> str | None:
 def calibrate_gate(config: Config, records: Sequence[TraceRecord]) -> GateCalibration:
     """Fit one gate threshold per dataset on calibration-split verified_rag traces.
 
-    Correctness uses `eval` from `config`, and the target risk and confidence come
-    from its `gate` section. Every trace must come from one experiment.
+    Correctness uses `eval` from `config`; the signal, target risk and confidence
+    come from its `gate` section, so both signals can be fitted on the same traces.
+    Every trace must come from one experiment.
 
     Raises:
         ValueError: if a trace is not a calibration verified_rag trace, the traces
@@ -77,9 +106,13 @@ def calibrate_gate(config: Config, records: Sequence[TraceRecord]) -> GateCalibr
     thresholds = {}
     for dataset, group in sorted(by_dataset.items()):
         texts = [(record, answer_before_gate(record)) for record in group]
-        kept = [(record, text) for record, text in texts if text is not None]
+        kept = [
+            (record, text)
+            for record, text in texts
+            if text is not None and record.result.abstained is not True
+        ]
         fit = fit_threshold(
-            [record.result.support_fraction or 0.0 for record, _ in kept],
+            [signal_value(record.result, gate.signal) for record, _ in kept],
             [judge(text, r.gold_answers, r.answerable, evaluation) for r, text in kept],
             gate.target_risk,
             gate.risk_confidence,
@@ -101,6 +134,8 @@ def calibrate_gate(config: Config, records: Sequence[TraceRecord]) -> GateCalibr
     return GateCalibration(
         experiment_hash=hashes.pop(),
         policy=policies.pop(),
+        signal=gate.signal,
+        abstention_message=gate.abstention_message,
         correctness_metric=evaluation.correctness_metric,
         target_risk=gate.target_risk,
         risk_confidence=gate.risk_confidence,
@@ -120,7 +155,7 @@ def answer_policy(record: TraceRecord) -> str:
 def save_calibration(config: Config, calibration: GateCalibration) -> Path:
     """Write the fitted thresholds to <results_dir>/gate/ and return the path."""
     name = (
-        f"{calibration.policy}_{calibration.experiment_hash[:10]}"
+        f"{calibration.policy}_{calibration.signal}_{calibration.experiment_hash[:10]}"
         f"_risk{calibration.target_risk}_conf{calibration.risk_confidence}.json"
     )
     path = config.runtime.results_dir / "gate" / name
@@ -152,14 +187,18 @@ def apply_gate(record: TraceRecord, calibration: GateCalibration) -> TraceRecord
         raise ValueError(f"no threshold was fitted for {result.dataset}")
     threshold = calibration.thresholds[result.dataset].threshold
     text = answer_before_gate(record)
-    confidence = result.support_fraction or 0.0
+    confidence = signal_value(result, calibration.signal)
+    answer = text is not None and result.abstained is not True and confidence >= threshold
     decision = GateDecision(
-        answer=text is not None and confidence >= threshold,
-        confidence=confidence,
-        threshold=threshold,
+        answer=answer, confidence=confidence, threshold=threshold, signal=calibration.signal
     )
     gated = result.model_copy(
-        update={"decision": decision, "final_answer": text if decision.answer else None}
+        update={
+            "decision": decision,
+            "final_answer": text if answer else None,
+            "abstained": not answer,
+            "output": text if answer else calibration.abstention_message,
+        }
     )
     return record.model_copy(update={"result": type(result).model_validate(gated.model_dump())})
 

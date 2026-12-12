@@ -78,6 +78,20 @@ python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag 
 python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20 --set policy.kind=rewrite
 ```
 
+`run_experiment.py` runs several policies on several datasets, drafting each question
+once so that every policy corrects the same draft, and resumes where it stopped:
+
+```
+python scripts/run_experiment.py --config configs/main.yaml --datasets popqa,hotpotqa,squad_v2 --policies none,rewrite,selective --n 500
+```
+
+`configs/main.yaml` is the Kaggle setup (Qwen2.5-7B-Instruct in 4-bit on cuda:0;
+MiniCheck, the bge reranker and the bge embedder on cuda:1). Each model load prints
+the GPU memory in use. The gate's signal is `gate.signal`: `support_fraction` (the
+method) or `model_confidence` (the draft's geometric-mean token probability, a
+baseline). Both are recorded in every trace, so both gates can be calibrated on the
+same runs.
+
 With `gate.threshold_source: calibrated` (the full configs), the gate threshold is
 fitted later on calibration-split traces (`--split calibration`), so these runs record
 each answer's support fraction and leave the decision for then:

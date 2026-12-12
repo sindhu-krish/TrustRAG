@@ -13,6 +13,7 @@ from typing import Any
 from grounded_qa.config import GeneratorConfig
 from grounded_qa.types import Claim, Generation, ScoredPassage
 from grounded_qa.utils.cache import DiskCache
+from grounded_qa.utils.device import gpu_memory_report
 
 
 class Generator(ABC):
@@ -69,13 +70,17 @@ class HFGenerator(Generator):
 
     def cited_answer(self, question: str, passages: Sequence[ScoredPassage]) -> Generation:
         def render(kept: Sequence[ScoredPassage]) -> str:
-            prompt = self.config.cited_answer_prompt.format(
-                question=question, evidence=format_evidence(kept)
-            )
-            return self.chat(prompt)
+            return self.cited_prompt(question, kept)
 
         kept = fit_passages(passages, render, self.count_tokens, self.config.max_input_tokens)
         return self._generate(render(kept), passages_used=len(kept))
+
+    def cited_prompt(self, question: str, passages: Sequence[ScoredPassage]) -> str:
+        """The chat prompt of a cited answer from exactly these passages."""
+        prompt = self.config.cited_answer_prompt.format(
+            question=question, evidence=format_evidence(passages)
+        )
+        return self.chat(prompt)
 
     def rewrite_answer(
         self, question: str, draft: str, passages: Sequence[ScoredPassage]
@@ -178,6 +183,7 @@ def load_model(config: GeneratorConfig, device: str) -> Any:
         device_map={"": device},
         quantization_config=quantization,
     )
+    gpu_memory_report(f"generator {config.model_name}")
     return model.eval()
 
 

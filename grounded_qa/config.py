@@ -227,17 +227,33 @@ class PolicyConfig(Section):
     query_with_question: bool  # Put the question in front of the claim in that search.
     repair_top_k: int = Field(gt=0)  # Passages per re-retrieval.
     repair: bool  # Ask the generator to rewrite the claim; off: delete-only.
+    repair_requires_citation: bool  # Accept a rewrite only if a passage it cites supports it.
     max_repairs: int = Field(ge=1)  # Rewrite attempts per claim.
 
 
 class GateConfig(Section):
-    """When to answer and when to abstain."""
+    """When to answer and when to abstain.
+
+    `support_fraction` is the method's signal. `model_confidence`, the draft's
+    geometric-mean token probability, is a baseline: the model's own confidence,
+    computed by `grounded_qa.ablations.model_confidence`, which the main method
+    never imports.
+    """
 
     enabled: bool
+    signal: Literal["support_fraction", "model_confidence"]
+    record_model_confidence: bool  # Score every draft, so both gates can be compared.
     threshold_source: Literal["calibrated", "fixed"]
-    min_supported_fraction: float = Field(ge=0, le=1)
+    fixed_threshold: float = Field(ge=0, le=1)  # Used when threshold_source is fixed.
     target_risk: float = Field(gt=0, lt=1)
     risk_confidence: float = Field(gt=0, lt=1)  # Of the upper bound on the risk.
+    abstention_message: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _signal_is_recorded(self) -> GateConfig:
+        if self.signal == "model_confidence" and not self.record_model_confidence:
+            raise ValueError("gate.signal model_confidence needs record_model_confidence: true")
+        return self
 
 
 class EvalConfig(Section):

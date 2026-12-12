@@ -15,6 +15,7 @@ from tqdm import tqdm
 from grounded_qa.config import IndexConfig
 from grounded_qa.indexing.layout import IndexLayout
 from grounded_qa.types import Passage
+from grounded_qa.utils.device import gpu_memory_report
 from grounded_qa.utils.files import atomic_path
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ def load_encoder(model_name: str, device: str, batch_size: int) -> Encoder:
     from sentence_transformers import SentenceTransformer  # Slow to import.
 
     model = SentenceTransformer(model_name, device=device)
+    gpu_memory_report(f"embedder {model_name}")
 
     def encode(texts: Sequence[str]) -> np.ndarray:
         return model.encode(
