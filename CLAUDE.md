@@ -114,6 +114,13 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 - Generation is greedy unless `generator.temperature` > 0. Every decoding option is
   passed explicitly, because Qwen2.5's own generation config samples.
 - Answer metrics strip citation markers like [1] before comparing with gold answers.
+- Every headline metric comes from trace files only (`eval/scoring.py`, `eval/rates.py`).
+  Harm and fix rates compare the draft with the corrected answer before the gate;
+  `harm_after_gate` also counts withheld answers. The risk-coverage curve sweeps the
+  stored gate signal, so no model is rerun.
+- Faithfulness and citation metrics are re-scored by `eval.faithfulness_verifier`, which
+  `Config` requires to differ from the pipeline's verifier and generator. With it null
+  the report uses the pipeline's own scores and says they are self-graded.
 - Cached calls make latencies meaningless. Measure latency with
   `--set runtime.cache_enabled=false`.
 - Results from `tiny.yaml` only show that the code runs. Never report them.
@@ -148,7 +155,7 @@ python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag -
 python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20
 python scripts/run_experiment.py --config configs/tiny.yaml --datasets popqa,squad_v2 --policies none,rewrite,selective --n 10
 python scripts/calibrate_gate.py --config configs/tiny.yaml traces/tiny/verified_rag-*_calibration_*.jsonl
-python scripts/evaluate.py traces/tiny/*.jsonl
+python scripts/evaluate.py --config configs/tiny.yaml traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
 ```
 
@@ -163,5 +170,7 @@ support-fraction gate (and the model-confidence baseline gate), `verified_rag`,
 which wires them together, `run_experiment.py`, and fitting the gate threshold. With a calibrated threshold, runs record `support_fraction` and leave
 `decision` None; `calibrate_gate.py` fits the thresholds on calibration traces and
 `evaluate.py --gate` applies them. Still interfaces that raise `NotImplementedError`:
-atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, the
-harm and calibration metrics, and the demo. Search for `TODO`.
+atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, and
+the demo. `evaluate.py` computes every headline metric (correctness, harm and fix,
+faithfulness, ALCE citations, abstention and risk-coverage, cost, bootstrap intervals
+and paired tests) and writes `results.md` and CSVs to `<results_dir>/main/`. Search for `TODO`.

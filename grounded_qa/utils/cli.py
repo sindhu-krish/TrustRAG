@@ -9,6 +9,16 @@ from grounded_qa.config import Config, load_config
 
 def parse_config(description: str) -> Config:
     """Parse `--config PATH` and repeated `--set section.key=value` options."""
+    return config_from(config_parser(description).parse_args())
+
+
+def config_from(args: argparse.Namespace) -> Config:
+    """Load the config named by arguments from `config_parser`."""
+    return load_config(args.config, args.overrides)
+
+
+def config_parser(description: str) -> argparse.ArgumentParser:
+    """A parser with `--config` and `--set`, for scripts that add options of their own."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--config", required=True, help="YAML file, e.g. configs/tiny.yaml")
     parser.add_argument(
@@ -19,5 +29,4 @@ def parse_config(description: str) -> Config:
         metavar="SECTION.KEY=VALUE",
         help="override one config value; may be repeated",
     )
-    args = parser.parse_args()
-    return load_config(args.config, args.overrides)
+    return parser

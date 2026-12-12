@@ -173,6 +173,16 @@ eval:
   num_bootstrap: 1000
   confidence_level: 0.95
   calibration_bins: 10
+  # Re-scores answers and citations after the run. It must differ from `verifier`,
+  # so the method is not graded by the model that steered it. null: report the
+  # pipeline's own scores, marked as self-graded.
+  faithfulness_verifier:
+    kind: nli
+    model_name: cross-encoder/nli-deberta-v3-large
+    dtype: float32        # DeBERTa-v3 can overflow in float16
+    max_input_tokens: 512
+    batch_size: 32
+  faithfulness_threshold: 0.5
 
 # Measuring verifier accuracy: scripts/validate_verifier.py
 validation:

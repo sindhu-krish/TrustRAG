@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import csv
+from pathlib import Path
+
 import pytest
 
+from grounded_qa.config import load_config
 from grounded_qa.eval.metrics import (
     citation_rate,
     contains_answer,
@@ -11,7 +15,8 @@ from grounded_qa.eval.metrics import (
     normalize_answer,
     token_f1,
 )
-from grounded_qa.eval.report import format_table, summarize
+from grounded_qa.eval.report import write_report
+from grounded_qa.eval.scoring import score_records
 from grounded_qa.types import Generation, PipelineResult, TraceRecord
 
 
@@ -88,20 +93,22 @@ def record(method: str, answer: str | None, golds: tuple[str, ...], hits: int = 
     )
 
 
-def test_summary_rows() -> None:
-    rows = summarize(
-        [
-            record("vanilla_rag", "Paris [1].", ("Paris",)),
-            record("vanilla_rag", "Rome.", ("Paris",), hits=2),
-            record("vanilla_rag", "No idea.", ()),
-            record("no_rag", "Paris.", ("Paris",)),
-        ]
-    )
-    rag = next(row for row in rows if row["method"] == "vanilla_rag")
-    assert (rag["n"], rag["unans."], rag["EM"], rag["contains"]) == ("3", "1", "50.0", "50.0")
-    assert (rag["cited"], rag["seconds"], rag["cached"]) == ("33.3", "2.00", "1")
-    closed = next(row for row in rows if row["method"] == "no_rag")
-    assert closed["cited"] == "-"
-    table = format_table(rows)
-    assert table.splitlines()[0].startswith("| method")
-    assert len(table.splitlines()) == 4
+def test_baselines_are_scored_from_their_drafts(tmp_path: Path) -> None:
+    records = [
+        record("vanilla_rag", "Paris [1].", ("Paris",)),
+        record("vanilla_rag", "Rome.", ("Paris",), hits=2),
+        record("vanilla_rag", "No idea.", ()),
+        record("no_rag", "Paris.", ("Paris",)),
+    ]
+    config = load_config("configs/tiny.yaml").eval
+    write_report(tmp_path, score_records(records, config, None), config, 0, "self", [])
+    with (tmp_path / "main.csv").open(encoding="utf-8") as handle:
+        rows = {row["method"]: row for row in csv.DictReader(handle)}
+    rag = rows["vanilla_rag"]
+    assert (rag["n"], rag["unanswerable"], rag["em_final"]) == ("3", "1", "0.5")
+    assert (rag["accuracy_draft"], rag["accuracy_final"], rag["harm_rate"]) == ("0.5", "0.5", "0.0")
+    assert rag["coverage"] == "1.0"
+    assert float(rag["cited_sentences"]) == pytest.approx(1 / 3)
+    assert (rag["seconds_mean"], rag["cached_questions"]) == ("2.0", "1")
+    assert rag["unsupported_final"] == ""  # No claims: undefined, not 0.
+    assert rows["no_rag"]["cited_sentences"] == ""

@@ -118,9 +118,7 @@ def config_for(config: Config, spec: VerifierSpec) -> Config:
 
     The scope is `retrieved`: the examples have no citations, only their context.
     """
-    raw = config.model_dump(mode="json")
-    raw["verifier"] |= {**spec.model_dump(), "scope": "retrieved"}
-    return Config.model_validate(raw)
+    return config.with_verifier(spec, config.verifier.support_threshold)
 
 
 def score(verifier: Verifier, examples: Sequence[CheckExample]) -> list[tuple[CheckExample, float]]:

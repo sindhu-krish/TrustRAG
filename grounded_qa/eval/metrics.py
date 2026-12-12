@@ -1,12 +1,8 @@
 """Metrics. Every function here is pure.
 
 Answer metrics compare a prediction with a list of gold answers and take the best
-match. An abstention (None) scores 0 on all of them.
-
-Harm and fix rates compare the draft with the corrected text BEFORE the gate, so
-they measure the correction policy alone. Abstaining on a correct answer is a
-different kind of failure, reported by `over_abstention_rate`. Rates return None
-when their denominator is empty, because 0 would look like a real result.
+match. An abstention (None) scores 0 on all of them. The question-level rates (harm,
+fix, coverage and the others) are in `rates.py`.
 """
 
 from __future__ import annotations
@@ -14,10 +10,10 @@ from __future__ import annotations
 import re
 import string
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 
 from grounded_qa.config import EvalConfig
-from grounded_qa.types import QAExample, Record
+from grounded_qa.types import QAExample
 
 ARTICLES = re.compile(r"\b(a|an|the)\b")
 PUNCTUATION = str.maketrans("", "", string.punctuation)
@@ -106,55 +102,3 @@ def _f1(predicted: list[str], gold: list[str]) -> float:
         return 0.0
     precision, recall = common / len(predicted), common / len(gold)
     return 2 * precision * recall / (precision + recall)
-
-
-class ScoredExample(Record):
-    """The correctness of one question at each point of the pipeline."""
-
-    example_id: str
-    answerable: bool
-    draft_correct: bool
-    corrected_correct: bool
-    answered: bool
-    confidence: float
-
-
-def harm_rate(examples: Sequence[ScoredExample]) -> float | None:
-    """P(corrected answer is wrong | draft was correct). The key metric."""
-    raise NotImplementedError  # TODO
-
-
-def fix_rate(examples: Sequence[ScoredExample]) -> float | None:
-    """P(corrected answer is correct | draft was wrong and question is answerable)."""
-    raise NotImplementedError  # TODO
-
-
-def over_abstention_rate(examples: Sequence[ScoredExample]) -> float | None:
-    """P(abstained | corrected answer is correct)."""
-    raise NotImplementedError  # TODO
-
-
-def coverage(examples: Sequence[ScoredExample]) -> float | None:
-    """Share of questions that are answered."""
-    raise NotImplementedError  # TODO
-
-
-def selective_risk(examples: Sequence[ScoredExample]) -> float | None:
-    """Error rate among the answered questions."""
-    raise NotImplementedError  # TODO
-
-
-def expected_calibration_error(examples: Sequence[ScoredExample], bins: int) -> float | None:
-    """Mean gap between confidence and accuracy over equal-width bins."""
-    raise NotImplementedError  # TODO
-
-
-def bootstrap_interval(
-    examples: Sequence[ScoredExample],
-    metric: Callable[[Sequence[ScoredExample]], float | None],
-    config: EvalConfig,
-    seed: int,
-) -> tuple[float, float] | None:
-    """Percentile bootstrap interval for `metric`, resampling questions."""
-    # TODO: decide how to treat resamples where the metric is None.
-    raise NotImplementedError

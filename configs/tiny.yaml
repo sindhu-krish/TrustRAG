@@ -45,6 +45,12 @@ gate:
 
 eval:
   num_bootstrap: 100
+  faithfulness_verifier:  # not the pipeline's nli-deberta-v3-xsmall
+    kind: minicheck
+    model_name: lytang/MiniCheck-RoBERTa-Large
+    dtype: float32
+    max_input_tokens: 512
+    batch_size: 8
 
 validation:
   aggrefact:

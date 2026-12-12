@@ -256,16 +256,6 @@ class GateConfig(Section):
         return self
 
 
-class EvalConfig(Section):
-    """How answers are scored and how uncertainty is reported."""
-
-    correctness_metric: Literal["contains", "exact_match", "token_f1"]
-    token_f1_threshold: float = Field(gt=0, le=1)
-    num_bootstrap: int = Field(gt=0)
-    confidence_level: float = Field(gt=0, lt=1)
-    calibration_bins: int = Field(gt=0)
-
-
 class VerifierSpec(Section):
     """One verifier to validate: these fields replace those of `verifier`."""
 
@@ -274,6 +264,23 @@ class VerifierSpec(Section):
     dtype: Dtype
     max_input_tokens: int = Field(gt=0)
     batch_size: int = Field(gt=0)
+
+
+class EvalConfig(Section):
+    """How answers are scored and how uncertainty is reported.
+
+    `faithfulness_verifier` re-scores answers and citations after the run. It must
+    differ from the pipeline's verifier, so the method is not graded by the model
+    that steered it. None means: report the pipeline's own scores, marked as such.
+    """
+
+    correctness_metric: Literal["contains", "exact_match", "token_f1"]
+    token_f1_threshold: float = Field(gt=0, le=1)
+    num_bootstrap: int = Field(gt=0)
+    confidence_level: float = Field(gt=0, lt=1)
+    calibration_bins: int = Field(gt=0)
+    faithfulness_verifier: VerifierSpec | None
+    faithfulness_threshold: float = Field(ge=0, le=1)  # Supported when the score reaches it.
 
 
 class RAGTruthSource(Section):
@@ -362,6 +369,34 @@ class Config(Section):
                     f"and publisher than the generator {generator}"
                 )
         return self
+
+    @model_validator(mode="after")
+    def _faithfulness_verifier_is_independent(self) -> Config:
+        spec = self.eval.faithfulness_verifier
+        if spec is None:
+            return self
+        if spec.kind == "llm_judge":
+            raise ValueError("eval.faithfulness_verifier must be a minicheck or nli model")
+        name = spec.model_name.lower()
+        if name in {self.verifier.model_name.lower(), self.generator.model_name.lower()}:
+            raise ValueError(
+                "eval.faithfulness_verifier must differ from the pipeline's verifier and "
+                "generator, or the method would grade itself"
+            )
+        return self
+
+    def with_verifier(self, spec: VerifierSpec, threshold: float) -> Config:
+        """This config with another verifier in `verifier`, checked again.
+
+        The scope is `retrieved`: the verifier checks every passage it is given. Use
+        the result only to build that verifier: its `eval.faithfulness_verifier` is
+        cleared, since the two would now be the same model.
+        """
+        raw = self.model_dump(mode="json")
+        raw["verifier"] |= {**spec.model_dump(), "scope": "retrieved"}
+        raw["verifier"]["support_threshold"] = threshold
+        raw["eval"]["faithfulness_verifier"] = None
+        return Config.model_validate(raw)
 
     @model_validator(mode="after")
     def _quantization_has_a_gpu(self) -> Config:
