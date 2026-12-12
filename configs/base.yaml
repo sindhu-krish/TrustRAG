@@ -4,21 +4,58 @@
 # `runtime` only holds WHERE and HOW it runs, and is never part of a cache key.
 
 data:
-  dataset_name: hotpotqa/hotpot_qa
-  dataset_config: distractor
+  datasets: [popqa, hotpotqa, squad2, asqa]  # which of `sources` to use
+  max_calibration_examples: 500   # per dataset
+  max_eval_examples: 1000         # per dataset
+
   # The gate is calibrated on `calibration_split` and never on `eval_split`.
-  calibration_split: train
-  eval_split: validation
-  max_calibration_examples: 500
-  max_eval_examples: 1000
+  # Revisions are pinned so that the data cannot change under an experiment.
+  sources:
+    popqa:
+      path: akariasai/PopQA
+      config_name: null
+      revision: 098765c79ea10a2cb19c828324e33281b8336ec0
+      calibration_split: calibration  # PopQA only has a test split; our loader
+      eval_split: eval                # divides it into these two fixed halves
+    hotpotqa:
+      path: hotpotqa/hotpot_qa
+      config_name: distractor
+      revision: 1908d6afbbead072334abe2965f91bd2709910ab
+      calibration_split: train
+      eval_split: validation
+    squad2:
+      path: rajpurkar/squad_v2
+      config_name: squad_v2
+      revision: 3ffb306f725f7d2ce8394bc1873b24868140c412
+      calibration_split: train
+      eval_split: validation
+    asqa:
+      path: din0s/asqa
+      config_name: null
+      revision: 084060f16b46f3165318f760b2339208b19a0bde
+      calibration_split: train
+      eval_split: dev
+
+  corpus:
+    mode: wiki_subset       # dataset_pool | wiki_subset
+    # The settings below only apply in wiki_subset mode.
+    wiki:
+      path: wikimedia/wikipedia
+      config_name: 20231101.en
+      revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+    popqa_subject_articles: true  # add the article about each PopQA question's subject
+    wiki_passages: 200000         # then add this many passages from random articles
+    wiki_articles_per_block: 200  # of 1000; lower is more random but downloads more
 
 index:
   embedder_name: BAAI/bge-small-en-v1.5
   query_prefix: "Represent this sentence for searching relevant passages: "
   passage_prefix: ""
-  embed_batch_size: 64
-  chunk_words: 120
+  chunk_words: 100
   chunk_overlap: 20
+  ivf_min_passages: 500000  # exact search below this size, approximate IVF from it
+  ivf_nlist: null           # null means: 4 * sqrt(number of passages)
+  ivf_nprobe: 64
 
 retriever:
   mode: hybrid            # hybrid | dense | bm25
@@ -93,6 +130,8 @@ runtime:
   deterministic: true
   tiny_mode: false
   cache_enabled: true     # turn off when measuring latency
+  embed_batch_size: 64
+  embed_shard_size: 10000 # an interrupted index build loses at most one shard
   cache_dir: data/cache
   index_dir: data/index
   trace_dir: traces

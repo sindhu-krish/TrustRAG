@@ -1,6 +1,7 @@
 # Datasets, indexes, caches and results
 data/*
 !data/.gitkeep
+!data/README.md
 
 # Python
 __pycache__/

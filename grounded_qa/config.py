@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from grounded_qa.utils.hashing import stable_hash
 
 Dtype = Literal["float16", "bfloat16", "float32"]
+DatasetName = Literal["popqa", "hotpotqa", "squad2", "asqa"]
 
 TINY_MAX_EXAMPLES = 100
 
@@ -28,20 +29,61 @@ class Section(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
-class DataConfig(Section):
-    """Which questions are used, and for what."""
+class DatasetSource(Section):
+    """Where one dataset lives on the Hugging Face Hub, and how its splits are used."""
 
-    dataset_name: str
-    dataset_config: str | None
+    path: str
+    config_name: str | None
+    revision: str
     calibration_split: str
     eval_split: str
-    max_calibration_examples: int = Field(gt=0)
-    max_eval_examples: int = Field(gt=0)
 
     @model_validator(mode="after")
-    def _splits_are_disjoint(self) -> DataConfig:
+    def _splits_are_disjoint(self) -> DatasetSource:
         if self.calibration_split == self.eval_split:
             raise ValueError("calibration_split and eval_split must differ (data leakage)")
+        return self
+
+
+class WikiDumpConfig(Section):
+    """A Wikipedia dump on the Hugging Face Hub, stored as parquet."""
+
+    path: str
+    config_name: str
+    revision: str
+
+
+class CorpusConfig(Section):
+    """Which passages make up the corpus. The `wiki` settings need `wiki_subset`."""
+
+    mode: Literal["dataset_pool", "wiki_subset"]
+    wiki: WikiDumpConfig
+    popqa_subject_articles: bool
+    wiki_passages: int = Field(gt=0)
+    wiki_articles_per_block: int = Field(gt=0)
+
+    @property
+    def adds_subject_articles(self) -> bool:
+        """Whether the corpus gets the article about each PopQA question's subject."""
+        return self.mode == "wiki_subset" and self.popqa_subject_articles
+
+
+class DataConfig(Section):
+    """Which questions and which corpus are used. Example limits are per dataset."""
+
+    datasets: tuple[DatasetName, ...] = Field(min_length=1)
+    max_calibration_examples: int = Field(gt=0)
+    max_eval_examples: int = Field(gt=0)
+    sources: dict[DatasetName, DatasetSource]
+    corpus: CorpusConfig
+
+    @model_validator(mode="after")
+    def _datasets_are_unique_and_known(self) -> DataConfig:
+        if len(set(self.datasets)) != len(self.datasets):
+            raise ValueError("datasets must not contain duplicates")
+        missing = set(self.datasets) - set(self.sources)
+        if missing:
+            raise ValueError(f"datasets without an entry in sources: {sorted(missing)}")
         return self
 
 
@@ -51,9 +93,11 @@ class IndexConfig(Section):
     embedder_name: str
     query_prefix: str
     passage_prefix: str
-    embed_batch_size: int = Field(gt=0)
     chunk_words: int = Field(gt=0)
     chunk_overlap: int = Field(ge=0)
+    ivf_min_passages: int = Field(gt=0)
+    ivf_nlist: int | None = Field(gt=0)
+    ivf_nprobe: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _overlap_is_smaller_than_chunk(self) -> IndexConfig:
@@ -157,6 +201,8 @@ class RuntimeConfig(Section):
     deterministic: bool
     tiny_mode: bool
     cache_enabled: bool
+    embed_batch_size: int = Field(gt=0)
+    embed_shard_size: int = Field(gt=0)
     cache_dir: Path
     index_dir: Path
     trace_dir: Path

@@ -3,15 +3,18 @@
 extends: base.yaml
 
 data:
-  dataset_name: rajpurkar/squad_v2   # 18 MB, and includes unanswerable questions
-  dataset_config: squad_v2
+  datasets: [squad2, asqa]   # 25 MB together; HotpotQA alone is 360 MB
   max_calibration_examples: 24
   max_eval_examples: 24
+  corpus:
+    mode: dataset_pool
+    wiki:
+      config_name: 20231101.simple   # for trying wiki_subset mode cheaply
+    wiki_passages: 500
 
 index:
   embedder_name: sentence-transformers/all-MiniLM-L6-v2
   query_prefix: ""
-  embed_batch_size: 16
 
 retriever:
   candidates_k: 10
@@ -44,6 +47,8 @@ eval:
 runtime:
   device: cpu
   tiny_mode: true
+  embed_batch_size: 16
+  embed_shard_size: 64
   cache_dir: data/tiny/cache
   index_dir: data/tiny/index
   trace_dir: traces/tiny

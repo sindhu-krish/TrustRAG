@@ -29,7 +29,7 @@ gate. Abstaining on a correct answer is reported separately, as over-abstention.
 ## Architecture
 
 ```
-offline:  documents -> chunks -> index (FAISS + BM25)
+offline:  datasets (data/) -> corpus -> chunks -> index (indexing/, FAISS + BM25)
 
 online:   question
             -> hybrid retriever    pipeline/retriever.py
@@ -53,6 +53,12 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 
 - Fit the gate threshold on the calibration split only, never on the eval split.
 - The pipeline never receives gold answers.
+- PopQA's calibration and eval halves are split by question text. Do not make the
+  split depend on the seed.
+- Dataset and Wikipedia revisions are pinned in the config. Index builds use the
+  stored table `data/popqa_pages.json` inside the package, never the live Wikipedia API.
+- The corpus contains the article about every selected PopQA question's subject. This
+  makes PopQA retrieval easier than searching all of Wikipedia: say so in the paper.
 - The gate divides supported claims by the number of claims in the **draft**.
   Deleted claims count as unsupported. Otherwise deletion makes every answer look
   fully supported and the gate never abstains.
@@ -60,6 +66,10 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 - Cached calls make latencies meaningless. Measure latency with
   `--set runtime.cache_enabled=false`.
 - Results from `tiny.yaml` only show that the code runs. Never report them.
+
+- Index folders are named by a hash of the settings that produced them
+  (`indexing/layout.py`). Bump `BUILD_VERSION` when a code change makes old indexes
+  wrong.
 
 ## Coding conventions
 
@@ -89,5 +99,5 @@ python scripts/evaluate.py --config configs/tiny.yaml --set policy.kind=delete
 
 ## Status
 
-Config, utils and data types work. Pipeline, indexing, eval and demo are
-interfaces that raise `NotImplementedError`; search for `TODO`.
+Config, utils, data types, dataset loaders and offline indexing work, including
+search in `indexing/index.py`. Pipeline, eval metrics, harness and demo are interfaces that raise `NotImplementedError`; search for `TODO`.

@@ -95,7 +95,7 @@ def test_disabled_cache_always_computes_and_writes_nothing(tmp_path: Path) -> No
 
 def test_trace_round_trip_appends(tmp_path: Path) -> None:
     path = tmp_path / "run" / "trace.jsonl"
-    passage = Passage(passage_id="p1", doc_id="d1", title="Zürich", text="line\nbreak\u2028end")
+    passage = Passage(passage_id="d1:0", title="Zürich", text="line\nbreak\u2028end", source="test")
     for _ in range(2):
         with TraceWriter(path) as writer:
             writer.write(passage)

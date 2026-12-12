@@ -19,6 +19,9 @@ dependencies = [
     "faiss-cpu>=1.9,<2",
     "rank_bm25>=0.2.2,<0.3",
     "datasets>=5.0,<6",
+    # Used directly, but `datasets` decides which versions work, so the range is wide.
+    "huggingface-hub>=1.31,<3",
+    "pyarrow>=21,<27",
     "pydantic>=2.8,<3",
     "pyyaml>=6.0,<7",
     "spacy>=3.8,<4",

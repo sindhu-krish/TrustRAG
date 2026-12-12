@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
+from grounded_qa.utils.files import atomic_path
 from grounded_qa.utils.hashing import stable_hash, to_json
 
 # Bump this when code changes make old entries wrong. Config changes do not need
@@ -75,18 +74,6 @@ class DiskCache:
 
         self.misses += 1
         payload = to_json(compute())
-        _write_atomic(path, payload)
+        with atomic_path(path) as temporary:
+            temporary.write_text(payload, encoding="utf-8")
         return json.loads(payload)
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    """Write via a temporary file so an interrupted run leaves no partial entry."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8") as file:
-            file.write(text)
-        os.replace(temporary, path)
-    except BaseException:
-        Path(temporary).unlink(missing_ok=True)
-        raise

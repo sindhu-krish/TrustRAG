@@ -48,7 +48,9 @@ def test_overrides_are_typed() -> None:
     [
         ("verifier.model_name=qwen/qwen2.5-0.5b-instruct", "must not be its own verifier"),
         ("verifier.kind=llm", "minicheck"),
-        ("data.calibration_split=validation", "must differ"),
+        ("data.sources.squad2.calibration_split=validation", "must differ"),
+        ("data.datasets=[squad2, squad2]", "duplicates"),
+        ("data.datasets=[triviaqa]", "popqa"),
         ("generator.load_in_4bit=true", "needs a CUDA device"),
         ("data.max_eval_examples=1000", "tiny_mode allows at most"),
         ("retriever.top_k=50", "top_k must not exceed"),
@@ -70,7 +72,7 @@ def test_malformed_override_is_rejected() -> None:
 
 def test_missing_key_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "partial.yaml"
-    path.write_text("data: {dataset_name: x}", encoding="utf-8")
+    path.write_text("data: {datasets: [squad2]}", encoding="utf-8")
     with pytest.raises(ValidationError, match="Field required"):
         load_config(path)
 
