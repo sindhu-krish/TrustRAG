@@ -2,42 +2,90 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from grounded_qa.config import Config
-from grounded_qa.pipeline.gate import AnswerGate
-from grounded_qa.pipeline.generator import Generator
-from grounded_qa.pipeline.policies import CorrectionPolicy
-from grounded_qa.pipeline.retriever import Retriever
-from grounded_qa.pipeline.splitter import ClaimSplitter
-from grounded_qa.pipeline.verifier import Verifier
-from grounded_qa.types import PipelineResult
+from grounded_qa.pipeline.generator import Generator, HFGenerator
+from grounded_qa.pipeline.retriever import HybridRetriever, Retriever, load_reranker
+from grounded_qa.types import Method, PipelineResult
+from grounded_qa.utils.cache import DiskCache
+from grounded_qa.utils.device import resolve_device
 from grounded_qa.utils.timing import StageTimer
 
+METHODS: tuple[Method, ...] = ("no_rag", "vanilla_rag")
 
-@dataclass(frozen=True)
+
 class Pipeline:
-    """The stages of one experiment. Tests can pass fakes for any of them."""
+    """Answers questions with one method. Tests can pass fakes for any stage.
 
-    retriever: Retriever
-    generator: Generator
-    splitter: ClaimSplitter
-    verifier: Verifier
-    policy: CorrectionPolicy
-    gate: AnswerGate
-    top_k: int
+    no_rag:       generate (closed book)
+    vanilla_rag:  retrieve -> generate (cited answer)
+    """
 
-    def run(self, example_id: str, question: str, timer: StageTimer) -> PipelineResult:
+    def __init__(
+        self,
+        method: Method,
+        generator: Generator,
+        retriever: Retriever | None,
+        top_k: int,
+        cache: DiskCache,
+    ) -> None:
+        if (method == "vanilla_rag") != (retriever is not None):
+            raise ValueError("vanilla_rag needs a retriever, and no_rag must not have one")
+        self.method = method
+        self.generator = generator
+        self.retriever = retriever
+        self.top_k = top_k
+        self.cache = cache
+
+    def run(self, example_id: str, dataset: str, question: str) -> PipelineResult:
         """Answer one question, timing each stage.
 
         Gold answers are deliberately not a parameter: the pipeline cannot see them.
         """
-        # TODO: retrieve -> draft -> split -> verify -> correct -> gate.
-        raise NotImplementedError
+        timer = StageTimer()
+        hits_before = self.cache.hits
+        passages = []
+        if self.retriever is None:
+            with timer.stage("generate"):
+                draft = self.generator.closed_book(question)
+        else:
+            with timer.stage("retrieve"):
+                passages = self.retriever.retrieve(question, self.top_k)
+            with timer.stage("generate"):
+                draft = self.generator.cited_answer(question, passages)
+        return PipelineResult(
+            example_id=example_id,
+            dataset=dataset,
+            question=question,
+            method=self.method,
+            passages=tuple(passages[: draft.passages_used]),
+            draft=draft,
+            final_answer=draft.text,
+            stage_seconds=timer.totals(),
+            cache_hits=self.cache.hits - hits_before,
+        )
 
 
-def build_pipeline(config: Config) -> Pipeline:
-    """Create every component from the config, reading the index from disk."""
-    # TODO: choose classes by `verifier.kind` and `policy.kind`, resolve devices,
-    # and share one DiskCache between the model-backed components.
-    raise NotImplementedError
+def build_pipeline(config: Config, method: Method) -> Pipeline:
+    """Create the components a method needs. no_rag loads no index."""
+    from grounded_qa.indexing.index import FaissBM25Index  # Imports FAISS.
+
+    runtime = config.runtime
+    cache = DiskCache(runtime.cache_dir, runtime.cache_enabled)
+    generator = HFGenerator(
+        config.generator,
+        resolve_device(runtime.generator_device or runtime.device),
+        cache,
+        runtime.seed,
+    )
+    retriever = None
+    if method == "vanilla_rag":
+        reranker = None
+        if config.retriever.reranker_model is not None:
+            reranker = load_reranker(
+                config.retriever.reranker_model,
+                resolve_device(runtime.device),
+                runtime.rerank_batch_size,
+                config.retriever.reranker_max_tokens,
+            )
+        retriever = HybridRetriever(FaissBM25Index.load(config), config.retriever, cache, reranker)
+    return Pipeline(method, generator, retriever, config.retriever.top_k, cache)

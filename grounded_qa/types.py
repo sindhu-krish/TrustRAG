@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -81,10 +82,13 @@ class ScoredPassage(Record):
     score: float
 
 
-class DraftAnswer(Record):
-    """The generator's cited answer, before any verification."""
+class Generation(Record):
+    """Text written by the generator, with its token counts."""
 
     text: str
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    passages_used: int = Field(ge=0)  # The first n passages, numbered [1] to [n].
 
 
 class Claim(Record):
@@ -141,32 +145,49 @@ class GateDecision(Record):
     threshold: float = Field(ge=0, le=1)
 
 
+Method = Literal["no_rag", "vanilla_rag"]
+
+
 class PipelineResult(Record):
     """Everything produced for one question.
 
-    The draft, the corrected text and the gate decision are all kept, because
-    harm rate compares the first two and must not depend on the third.
+    The baselines answer with their draft. The full method will also fill
+    `correction` and `decision`, and keep the draft, because harm rate compares the
+    draft with the corrected text and must not depend on the gate.
     """
 
     example_id: str
+    dataset: str
     question: str
-    evidence: tuple[ScoredPassage, ...]
-    draft: DraftAnswer
-    correction: CorrectionResult
-    decision: GateDecision
+    method: Method
+    passages: tuple[ScoredPassage, ...]  # Those in the prompt; empty for no_rag.
+    draft: Generation
+    final_answer: str | None  # None when the system abstains.
+    stage_seconds: dict[str, float]
+    cache_hits: int = Field(ge=0)  # Latencies are only real when this is 0.
+    correction: CorrectionResult | None = None
+    decision: GateDecision | None = None
 
     @property
-    def final_answer(self) -> str | None:
-        """The text shown to the user, or None when the system abstains."""
-        return self.correction.text if self.decision.answer else None
+    def prompt_tokens(self) -> int:
+        """Prompt tokens of all generator calls."""
+        return self.draft.prompt_tokens
+
+    @property
+    def completion_tokens(self) -> int:
+        """Generated tokens of all generator calls."""
+        return self.draft.completion_tokens
 
 
 class TraceRecord(Record):
-    """One line of a trace file."""
+    """One line of a trace file.
+
+    The gold answers are added after the pipeline has run, for evaluation only.
+    """
 
     run_id: str
     experiment_hash: str
     tiny_mode: bool
+    gold_answers: tuple[str, ...]
+    answerable: bool
     result: PipelineResult
-    stage_seconds: dict[str, float]
-    cache_hits: int = Field(ge=0)  # Latencies are only valid when this is 0.

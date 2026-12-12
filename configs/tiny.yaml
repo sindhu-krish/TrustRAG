@@ -3,13 +3,12 @@
 extends: base.yaml
 
 data:
-  datasets: [squad2, asqa]   # 25 MB together; HotpotQA alone is 360 MB
+  datasets: [popqa, squad2, asqa]   # 27 MB together; HotpotQA alone is 360 MB
   max_calibration_examples: 24
   max_eval_examples: 24
   corpus:
-    mode: dataset_pool
-    wiki:
-      config_name: 20231101.simple   # for trying wiki_subset mode cheaply
+    # The subject articles of 48 PopQA questions, 500 random passages and the
+    # dataset pool: about 50 blocks (100 MB) read from the English dump.
     wiki_passages: 500
 
 index:
@@ -17,7 +16,9 @@ index:
   query_prefix: ""
 
 retriever:
-  candidates_k: 10
+  bm25_k: 10
+  dense_k: 10
+  reranker_model: cross-encoder/ms-marco-MiniLM-L6-v2  # 23M parameters
   top_k: 3
 
 generator:
@@ -48,6 +49,7 @@ runtime:
   device: cpu
   tiny_mode: true
   embed_batch_size: 16
+  rerank_batch_size: 8
   embed_shard_size: 64
   cache_dir: data/tiny/cache
   index_dir: data/tiny/index

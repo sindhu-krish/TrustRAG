@@ -63,6 +63,9 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   Deleted claims count as unsupported. Otherwise deletion makes every answer look
   fully supported and the gate never abstains.
 - Supported claims keep their exact wording in the selective policy.
+- Generation is greedy unless `generator.temperature` > 0. Every decoding option is
+  passed explicitly, because Qwen2.5's own generation config samples.
+- Answer metrics strip citation markers like [1] before comparing with gold answers.
 - Cached calls make latencies meaningless. Measure latency with
   `--set runtime.cache_enabled=false`.
 - Results from `tiny.yaml` only show that the code runs. Never report them.
@@ -93,11 +96,14 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 python -m pytest
 python scripts/check_config.py --config configs/tiny.yaml
 python scripts/build_index.py --config configs/tiny.yaml
-python scripts/calibrate_gate.py --config configs/base.yaml
-python scripts/evaluate.py --config configs/tiny.yaml --set policy.kind=delete
+python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
+python scripts/evaluate.py traces/tiny/*.jsonl
 ```
 
 ## Status
 
-Config, utils, data types, dataset loaders and offline indexing work, including
-search in `indexing/index.py`. Pipeline, eval metrics, harness and demo are interfaces that raise `NotImplementedError`; search for `TODO`.
+Working: config, utils, dataset loaders, offline indexing, the hybrid retriever with
+reranking, the generator, and the `no_rag` and `vanilla_rag` baselines with traces and
+answer metrics (EM, token F1, contains). Still interfaces that raise
+`NotImplementedError`: claim splitting, verification, correction policies, the gate,
+the harm and calibration metrics, and the demo. Search for `TODO`.

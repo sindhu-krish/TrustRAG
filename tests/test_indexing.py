@@ -51,7 +51,8 @@ def unit_vectors(vectors: np.ndarray) -> np.ndarray:
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
     """A tiny config whose pool is `DOCUMENTS` and whose files go to `tmp_path`."""
     monkeypatch.setattr(corpus, "load_dataset_pool", lambda data, seed: DOCUMENTS)
-    return load_config(TINY, [f"runtime.index_dir={tmp_path.as_posix()}"])
+    overrides = [f"runtime.index_dir={tmp_path.as_posix()}", "data.corpus.mode=dataset_pool"]
+    return load_config(TINY, overrides)
 
 
 def test_windows_cover_every_word_with_overlap() -> None:

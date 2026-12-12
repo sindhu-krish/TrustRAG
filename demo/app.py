@@ -21,7 +21,7 @@ def build_demo(pipeline: Pipeline) -> gr.Blocks:
 def main() -> None:
     """Load the pipeline and start the demo."""
     config = parse_config(__doc__)
-    build_demo(build_pipeline(config)).launch()
+    build_demo(build_pipeline(config, "vanilla_rag")).launch()
 
 
 if __name__ == "__main__":

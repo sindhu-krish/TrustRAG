@@ -14,7 +14,7 @@ from grounded_qa.pipeline.generator import Generator
 from grounded_qa.pipeline.retriever import Retriever
 from grounded_qa.pipeline.splitter import ClaimSplitter
 from grounded_qa.pipeline.verifier import Verifier
-from grounded_qa.types import CorrectionResult, DraftAnswer, ScoredPassage, Verdict
+from grounded_qa.types import CorrectionResult, Generation, ScoredPassage, Verdict
 
 
 class CorrectionPolicy(ABC):
@@ -24,7 +24,7 @@ class CorrectionPolicy(ABC):
     def apply(
         self,
         question: str,
-        draft: DraftAnswer,
+        draft: Generation,
         verdicts: Sequence[Verdict],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
@@ -42,7 +42,7 @@ class NoCorrectionPolicy(CorrectionPolicy):
     def apply(
         self,
         question: str,
-        draft: DraftAnswer,
+        draft: Generation,
         verdicts: Sequence[Verdict],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
@@ -55,7 +55,7 @@ class DeletePolicy(CorrectionPolicy):
     def apply(
         self,
         question: str,
-        draft: DraftAnswer,
+        draft: Generation,
         verdicts: Sequence[Verdict],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
@@ -82,7 +82,7 @@ class RegeneratePolicy(CorrectionPolicy):
     def apply(
         self,
         question: str,
-        draft: DraftAnswer,
+        draft: Generation,
         verdicts: Sequence[Verdict],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
@@ -109,7 +109,7 @@ class SelectivePolicy(CorrectionPolicy):
     def apply(
         self,
         question: str,
-        draft: DraftAnswer,
+        draft: Generation,
         verdicts: Sequence[Verdict],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:

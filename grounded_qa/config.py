@@ -62,6 +62,13 @@ class CorpusConfig(Section):
     wiki_passages: int = Field(gt=0)
     wiki_articles_per_block: int = Field(gt=0)
 
+    @model_validator(mode="after")
+    def _page_ids_match_the_dump(self) -> CorpusConfig:
+        # The stored PopQA page ids are English Wikipedia ids.
+        if self.popqa_subject_articles and not self.wiki.config_name.endswith(".en"):
+            raise ValueError("popqa_subject_articles needs an English dump (config_name *.en)")
+        return self
+
     @property
     def adds_subject_articles(self) -> bool:
         """Whether the corpus gets the article about each PopQA question's subject."""
@@ -107,22 +114,32 @@ class IndexConfig(Section):
 
 
 class RetrieverConfig(Section):
-    """Hybrid retrieval settings."""
+    """Hybrid retrieval: BM25 and dense candidates, fused, then optionally reranked."""
 
     mode: Literal["hybrid", "dense", "bm25"]
-    candidates_k: int = Field(gt=0)
-    top_k: int = Field(gt=0)
+    bm25_k: int = Field(gt=0)
+    dense_k: int = Field(gt=0)
     rrf_k: int = Field(gt=0)
+    reranker_model: str | None
+    reranker_max_tokens: int = Field(gt=0)
+    top_k: int = Field(gt=0)
 
     @model_validator(mode="after")
     def _enough_candidates(self) -> RetrieverConfig:
-        if self.top_k > self.candidates_k:
-            raise ValueError("top_k must not exceed candidates_k")
+        candidates = {
+            "hybrid": self.bm25_k + self.dense_k,
+            "dense": self.dense_k,
+            "bm25": self.bm25_k,
+        }[self.mode]
+        if self.top_k > candidates:
+            raise ValueError(
+                f"top_k must not exceed the {candidates} candidates of mode {self.mode}"
+            )
         return self
 
 
 class GeneratorConfig(Section):
-    """The small open LLM that writes drafts and repairs, and its prompts."""
+    """The small open LLM that writes answers and repairs, and its prompts."""
 
     model_name: str
     load_in_4bit: bool
@@ -130,12 +147,20 @@ class GeneratorConfig(Section):
     max_input_tokens: int = Field(gt=0)
     max_new_tokens: int = Field(gt=0)
     temperature: float = Field(ge=0)
-    draft_prompt: str
+    top_p: float = Field(gt=0, le=1)
+    repetition_penalty: float = Field(gt=0)
+    closed_book_prompt: str
+    cited_answer_prompt: str
     repair_prompt: str
 
-    @field_validator("draft_prompt")
+    @field_validator("closed_book_prompt")
     @classmethod
-    def _draft_fields(cls, prompt: str) -> str:
+    def _closed_book_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question"})
+
+    @field_validator("cited_answer_prompt")
+    @classmethod
+    def _cited_answer_fields(cls, prompt: str) -> str:
         return _require_fields(prompt, {"question", "evidence"})
 
     @field_validator("repair_prompt")
@@ -202,6 +227,7 @@ class RuntimeConfig(Section):
     tiny_mode: bool
     cache_enabled: bool
     embed_batch_size: int = Field(gt=0)
+    rerank_batch_size: int = Field(gt=0)
     embed_shard_size: int = Field(gt=0)
     cache_dir: Path
     index_dir: Path

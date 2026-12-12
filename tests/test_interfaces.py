@@ -19,9 +19,7 @@ from grounded_qa.types import (
     Claim,
     ClaimAction,
     ClaimOutcome,
-    CorrectionResult,
-    DraftAnswer,
-    GateDecision,
+    Generation,
     PipelineResult,
     Verdict,
 )
@@ -34,16 +32,18 @@ VERDICT = Verdict(
 )
 
 
-def make_result(answer: bool) -> PipelineResult:
-    """Build a one-claim result with the given gate decision."""
-    outcome = ClaimOutcome(before=VERDICT, action=ClaimAction.KEPT, after=VERDICT)
+def make_result(final_answer: str | None) -> PipelineResult:
+    """Build a no_rag result with the given final answer."""
     return PipelineResult(
         example_id="q1",
+        dataset="popqa",
         question="Where is Paris?",
-        evidence=(),
-        draft=DraftAnswer(text=VERDICT.claim.text),
-        correction=CorrectionResult(text=VERDICT.claim.text, outcomes=(outcome,)),
-        decision=GateDecision(answer=answer, confidence=1.0, threshold=0.5),
+        method="no_rag",
+        passages=(),
+        draft=Generation(text="Paris.", prompt_tokens=9, completion_tokens=3, passages_used=0),
+        final_answer=final_answer,
+        stage_seconds={"generate": 0.5},
+        cache_hits=0,
     )
 
 
@@ -61,7 +61,7 @@ def test_interfaces_are_abstract(interface: type) -> None:
 
 
 def test_generator_interface_only_writes_text() -> None:
-    assert Generator.__abstractmethods__ == {"draft", "repair"}
+    assert Generator.__abstractmethods__ == {"closed_book", "cited_answer", "repair"}
 
 
 @pytest.mark.parametrize(
@@ -74,11 +74,7 @@ def test_only_deleted_claims_lack_a_final_verdict(
         ClaimOutcome(before=VERDICT, action=action, after=after)
 
 
-def test_final_answer_is_none_when_abstaining() -> None:
-    assert make_result(answer=True).final_answer == "Paris is in France."
-    assert make_result(answer=False).final_answer is None
-
-
 def test_pipeline_result_survives_json() -> None:
-    result = make_result(answer=True)
-    assert PipelineResult.model_validate_json(result.model_dump_json()) == result
+    for result in (make_result("Paris."), make_result(None)):
+        assert PipelineResult.model_validate_json(result.model_dump_json()) == result
+    assert make_result("Paris.").completion_tokens == 3

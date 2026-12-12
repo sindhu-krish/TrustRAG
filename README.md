@@ -11,8 +11,9 @@ supported, the system abstains. The LLM never judges its own output.
 Besides accuracy, the project measures **harm rate**: how often correction turns a
 correct answer into a wrong one.
 
-> **Status:** data loading and offline indexing work. The pipeline, evaluation and demo
-> are still interfaces that raise `NotImplementedError`.
+> **Status:** the `no_rag` and `vanilla_rag` baselines run end to end. Claim
+> verification, correction, abstention and the demo are still interfaces that raise
+> `NotImplementedError`.
 
 ## Layout
 
@@ -56,15 +57,19 @@ python -m pytest
 python scripts/check_config.py --config configs/tiny.yaml
 ```
 
-`tiny.yaml` uses a 0.5B generator, a small embedder and a small NLI verifier, with 24
-examples per dataset and split. Build its index with:
+`tiny.yaml` uses a 0.5B generator, small embedding, reranking and NLI models, and 24
+examples per dataset and split. Building its index reads about 100 MB of Wikipedia for
+the PopQA subject articles. Then run both baselines and print the table:
 
 ```
 python scripts/build_index.py --config configs/tiny.yaml
+python scripts/run_pipeline.py --config configs/tiny.yaml --method no_rag --dataset popqa --n 20
+python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
+python scripts/evaluate.py traces/tiny/no_rag_popqa_*.jsonl traces/tiny/vanilla_rag_popqa_*.jsonl
 ```
 
-Once the pipeline is implemented, `python scripts/evaluate.py --config configs/tiny.yaml`
-runs the rest.
+`run_pipeline.py` writes one JSON line per question to `runtime.trace_dir` and skips
+questions already there, so the same command resumes an interrupted run.
 
 If the project is in a synced folder such as OneDrive, keep the environment and the
 caches outside it. Create the environment elsewhere, and move the caches with
@@ -75,7 +80,8 @@ caches outside it. Create the environment elsewhere, and move the caches with
 1. Push your latest changes to GitHub: the notebook clones the repository from there.
 2. Create a notebook. In its settings choose **GPU T4 x2** and turn **Internet** on.
    Kaggle asks for a verified phone number for both.
-3. Import `notebooks/kaggle_quickstart.ipynb`, or run these cells:
+3. Import `notebooks/kaggle_run.ipynb`, which builds the index and runs both baselines.
+   `notebooks/kaggle_quickstart.ipynb` only installs and checks the setup. Its cells:
 
 ```
 !git clone https://github.com/sindhu-krish/TrustRAG.git /kaggle/working/grounded_qa
@@ -101,12 +107,12 @@ after the session ends.
 !python scripts/build_index.py --config configs/kaggle.yaml
 ```
 
-If the build is interrupted, run it again: it continues from the last finished step. Once
-the pipeline is implemented:
+If the build is interrupted, run it again: it continues from the last finished step. Then
+run the baselines, for example 200 PopQA questions:
 
 ```
-!python scripts/calibrate_gate.py --config configs/kaggle.yaml
-!python scripts/evaluate.py --config configs/kaggle.yaml
+!python scripts/run_pipeline.py --config configs/kaggle.yaml --method vanilla_rag --dataset popqa --n 200
+!python scripts/evaluate.py /kaggle/working/traces/*.jsonl
 ```
 
 ## Configuration
@@ -115,7 +121,7 @@ Every setting comes from YAML. `extends` merges a file on top of a parent, and a
 script can override single values:
 
 ```
-python scripts/evaluate.py --config configs/base.yaml --set policy.kind=delete --set "data.datasets=[squad2]"
+python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20 --set retriever.reranker_model=null
 ```
 
 Unknown keys, missing keys and invalid combinations fail when the config loads. The
@@ -145,5 +151,6 @@ dataset.
 | Generator | Qwen2.5-7B-Instruct, 4-bit | Qwen2.5-0.5B-Instruct |
 | Embedder | bge-small-en-v1.5 | all-MiniLM-L6-v2 |
 | Verifier | MiniCheck-Flan-T5-Large | nli-deberta-v3-xsmall |
-| Datasets | PopQA, HotpotQA, SQuAD 2.0, ASQA | SQuAD 2.0, ASQA |
-| Corpus | dataset pool + 200k Wikipedia passages | dataset pool |
+| Datasets | PopQA, HotpotQA, SQuAD 2.0, ASQA | PopQA, SQuAD 2.0, ASQA |
+| Reranker | bge-reranker-base | ms-marco-MiniLM-L6-v2 |
+| Corpus | dataset pool + PopQA subject articles + 200k Wikipedia passages | the same, with 500 Wikipedia passages |

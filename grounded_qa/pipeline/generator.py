@@ -7,23 +7,27 @@ answers or claims: that is the job of `verifier.py`, with a different model.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from typing import Any
 
 from grounded_qa.config import GeneratorConfig
-from grounded_qa.types import Claim, DraftAnswer, ScoredPassage
+from grounded_qa.types import Claim, Generation, ScoredPassage
+from grounded_qa.utils.cache import DiskCache
 
 
 class Generator(ABC):
-    """Writes cited drafts and rewrites single claims."""
+    """Writes answers, with or without evidence, and rewrites single claims."""
 
     @abstractmethod
-    def draft(self, question: str, evidence: Sequence[ScoredPassage]) -> DraftAnswer:
-        """Write an answer whose sentences cite passages as [1], [2], ..."""
+    def closed_book(self, question: str) -> Generation:
+        """Answer from the model's own knowledge: the no-RAG baseline."""
 
     @abstractmethod
-    def repair(
-        self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]
-    ) -> str | None:
+    def cited_answer(self, question: str, passages: Sequence[ScoredPassage]) -> Generation:
+        """Answer from numbered passages, ending every sentence with citations like [1][3]."""
+
+    @abstractmethod
+    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> str | None:
         """Rewrite one unsupported claim from new evidence.
 
         Returns None if the model offers no rewrite. A returned sentence is only
@@ -32,24 +36,147 @@ class Generator(ABC):
 
 
 class HFGenerator(Generator):
-    """A Hugging Face causal LM, optionally loaded in 4-bit with bitsandbytes."""
+    """A Hugging Face chat model, optionally loaded in 4-bit with bitsandbytes.
 
-    def __init__(self, config: GeneratorConfig, device: str) -> None:
-        # TODO: load the tokenizer and model (NF4 when `load_in_4bit`).
-        raise NotImplementedError
+    The tokenizer is loaded at once, because cache keys are built from the exact
+    chat prompt. The model itself is only loaded on the first cache miss.
+    """
 
-    def draft(self, question: str, evidence: Sequence[ScoredPassage]) -> DraftAnswer:
-        # TODO: fill `draft_prompt` and apply the chat template. If the prompt is
-        # over `max_input_tokens`, drop whole passages, never part of the question.
-        raise NotImplementedError
+    def __init__(self, config: GeneratorConfig, device: str, cache: DiskCache, seed: int) -> None:
+        from transformers import AutoTokenizer  # Slow to import.
 
-    def repair(
-        self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]
-    ) -> str | None:
+        self.config = config
+        self.device = device
+        self.cache = cache
+        self.seed = seed
+        self.tokenizer = AutoTokenizer.from_pretrained(config.model_name)
+        self._model: Any = None
+
+    def closed_book(self, question: str) -> Generation:
+        prompt = self.chat(self.config.closed_book_prompt.format(question=question))
+        return self._generate(prompt, passages_used=0)
+
+    def cited_answer(self, question: str, passages: Sequence[ScoredPassage]) -> Generation:
+        def render(kept: Sequence[ScoredPassage]) -> str:
+            prompt = self.config.cited_answer_prompt.format(
+                question=question, evidence=format_evidence(kept)
+            )
+            return self.chat(prompt)
+
+        kept = fit_passages(passages, render, self.count_tokens, self.config.max_input_tokens)
+        return self._generate(render(kept), passages_used=len(kept))
+
+    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> str | None:
         # TODO: fill `repair_prompt` and map a NONE reply to None.
         raise NotImplementedError
 
+    def chat(self, prompt: str) -> str:
+        """Wrap a prompt in the model's chat template, ready for the reply."""
+        messages = [{"role": "user", "content": prompt}]
+        text = self.tokenizer.apply_chat_template(
+            messages, tokenize=False, add_generation_prompt=True
+        )
+        return str(text)
 
-def format_evidence(evidence: Sequence[ScoredPassage]) -> str:
+    def count_tokens(self, text: str) -> int:
+        """Count the tokens of a fully rendered prompt."""
+        return len(self.tokenizer(text, add_special_tokens=False)["input_ids"])
+
+    def _generate(self, prompt: str, passages_used: int) -> Generation:
+        sampling = self.config.temperature > 0
+        inputs = {"prompt": prompt, "seed": self.seed if sampling else None}
+        result = self.cache.get_or_compute(
+            "generate", inputs, self.config, lambda: self._run_model(prompt)
+        )
+        return Generation.model_validate({**result, "passages_used": passages_used})
+
+    def _run_model(self, prompt: str) -> dict[str, Any]:
+        """Generate a reply. Returns text and token counts."""
+        import torch
+
+        encoded = self.tokenizer(prompt, add_special_tokens=False, return_tensors="pt")
+        encoded = encoded.to(self.model.device)
+        sampling = self.config.temperature > 0
+        if sampling:
+            torch.manual_seed(self.seed)
+        with torch.inference_mode():
+            output = self.model.generate(
+                **encoded,
+                max_new_tokens=self.config.max_new_tokens,
+                do_sample=sampling,
+                temperature=self.config.temperature if sampling else None,
+                top_p=self.config.top_p if sampling else None,
+                top_k=None,  # Clear the model's own top-k, which would apply otherwise.
+                repetition_penalty=self.config.repetition_penalty,
+                pad_token_id=pad_token_id(self.tokenizer),
+            )
+        prompt_length = encoded["input_ids"].shape[1]
+        new_tokens = output[0, prompt_length:]
+        return {
+            "text": str(self.tokenizer.decode(new_tokens, skip_special_tokens=True)).strip(),
+            "prompt_tokens": prompt_length,
+            "completion_tokens": len(new_tokens),
+        }
+
+    @property
+    def model(self) -> Any:
+        """The model, loaded on first use."""
+        if self._model is None:
+            self._model = load_model(self.config, self.device)
+        return self._model
+
+
+def load_model(config: GeneratorConfig, device: str) -> Any:
+    """Load the causal LM on one device, in 4-bit if configured."""
+    import torch
+    from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+
+    dtype = getattr(torch, config.dtype)
+    quantization = (
+        BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_compute_dtype=dtype,
+            bnb_4bit_use_double_quant=True,
+        )
+        if config.load_in_4bit
+        else None
+    )
+    model = AutoModelForCausalLM.from_pretrained(
+        config.model_name,
+        dtype=dtype,
+        device_map={"": device},
+        quantization_config=quantization,
+    )
+    return model.eval()
+
+
+def pad_token_id(tokenizer: Any) -> int:
+    """Return the padding token, falling back to the end-of-text token."""
+    return tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+
+
+def format_evidence(passages: Sequence[ScoredPassage]) -> str:
     """Number passages from [1], in the form the prompts and citations use."""
-    raise NotImplementedError  # TODO
+    return "\n\n".join(
+        f"[{number}] {hit.passage.title}\n{hit.passage.text}"
+        for number, hit in enumerate(passages, start=1)
+    )
+
+
+def fit_passages(
+    passages: Sequence[ScoredPassage],
+    render: Callable[[Sequence[ScoredPassage]], str],
+    count_tokens: Callable[[str], int],
+    limit: int,
+) -> list[ScoredPassage]:
+    """Drop the lowest-ranked passages until the prompt fits in `limit` tokens.
+
+    Whole passages are dropped, never part of one or of the question.
+    """
+    kept = list(passages)
+    while count_tokens(render(kept)) > limit:
+        if not kept:
+            raise ValueError(f"the prompt is over {limit} tokens even without passages")
+        kept.pop()
+    return kept

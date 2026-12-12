@@ -28,7 +28,10 @@ def test_tiny_runs_on_cpu_with_few_examples() -> None:
 
 
 def test_tiny_inherits_from_base() -> None:
-    assert load_config(TINY).generator.draft_prompt == load_config(BASE).generator.draft_prompt
+    assert (
+        load_config(TINY).generator.cited_answer_prompt
+        == load_config(BASE).generator.cited_answer_prompt
+    )
 
 
 def test_kaggle_is_the_same_experiment_as_base() -> None:
@@ -53,9 +56,11 @@ def test_overrides_are_typed() -> None:
         ("data.datasets=[triviaqa]", "popqa"),
         ("generator.load_in_4bit=true", "needs a CUDA device"),
         ("data.max_eval_examples=1000", "tiny_mode allows at most"),
-        ("retriever.top_k=50", "top_k must not exceed"),
         ("index.chunk_overlap=120", "must be smaller"),
-        ("generator.draft_prompt='{question}'", "placeholders"),
+        ("generator.cited_answer_prompt='{question}'", "placeholders"),
+        ("generator.closed_book_prompt='{evidence}'", "placeholders"),
+        ("retriever.top_k=21", "candidates"),
+        ("data.corpus.wiki.config_name=20231101.simple", "English dump"),
         ("policy.knd=delete", "Extra inputs"),
         ("runtime.device=gpu", "pattern"),
     ],

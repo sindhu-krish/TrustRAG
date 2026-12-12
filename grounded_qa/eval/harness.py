@@ -17,7 +17,10 @@ def calibrate_gate(config: Config) -> Path:
 
 
 def run_evaluation(config: Config) -> Path:
-    """Run the pipeline on the eval split, write traces and save the metrics.
+    """Run every method on the eval split, write traces and save the metrics.
+
+    For now, scripts/run_pipeline.py runs one method and scripts/evaluate.py prints
+    the table.
 
     Returns the path of the metrics file.
     """
