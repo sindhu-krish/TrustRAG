@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
+from tqdm import tqdm
 
 from grounded_qa.config import Config, VerifierConfig
 from grounded_qa.pipeline.splitter import regex_sentences
@@ -97,23 +98,40 @@ class Verifier(ABC):
         A claim with nothing to check (no passages, or no valid citations with
         scope `cited`) scores 0 and is unsupported.
         """
-        ids = [passage.passage_id for passage in passages]
-        if len(set(ids)) != len(ids):
-            raise ValueError("passages must have distinct ids")
-        plans = [(claim, self.select(claim, passages)) for claim in claims]
-        chunks = {
-            passage.passage_id: self.chunk(passage.text)
-            for _, selected in plans
-            for passage in selected
-        }
+        return self.verify_groups([(claims, passages)])[0]
+
+    def verify_groups(
+        self, groups: Sequence[tuple[Sequence[Claim], Sequence[Passage]]]
+    ) -> list[list[VerificationResult]]:
+        """Judge several (claims, passages) groups, with model batches across groups.
+
+        Each group is judged as `verify_batch` would judge it. Passage ids need to
+        be distinct only within a group.
+        """
+        plans: list[list[tuple[Claim, list[Passage]]]] = []
+        for claims, passages in groups:
+            ids = [passage.passage_id for passage in passages]
+            if len(set(ids)) != len(ids):
+                raise ValueError("passages must have distinct ids")
+            plans.append([(claim, self.select(claim, passages)) for claim in claims])
+        chunks: dict[str, list[str]] = {}
+        for plan in plans:
+            for _, selected in plan:
+                for passage in selected:
+                    if passage.text not in chunks:
+                        chunks[passage.text] = self.chunk(passage.text)
         pairs = dict.fromkeys(
             (premise(passage, chunk), claim.text)
-            for claim, selected in plans
+            for plan in plans
+            for claim, selected in plan
             for passage in selected
-            for chunk in chunks[passage.passage_id]
+            for chunk in chunks[passage.text]
         )
         scores = self.score_all(list(pairs))
-        return [self.decide(claim, selected, chunks, scores) for claim, selected in plans]
+        return [
+            [self.decide(claim, selected, chunks, scores) for claim, selected in plan]
+            for plan in plans
+        ]
 
     def select(self, claim: Claim, passages: Sequence[Passage]) -> list[Passage]:
         """Return the passages to check, cited ones first in the order they are cited."""
@@ -127,8 +145,8 @@ class Verifier(ABC):
     def chunk(self, text: str) -> list[str]:
         """Split text longer than `chunk_tokens` into runs of whole sentences.
 
-        A sentence longer than `chunk_tokens` becomes a chunk of its own, and the
-        scorer truncates it to fit.
+        Line breaks also end sentences. A sentence longer than `chunk_tokens`, such
+        as a JSON record, is cut into runs of whole words first.
         """
         limit = self.config.chunk_tokens
         if self.count_tokens(text) <= limit:
@@ -136,8 +154,7 @@ class Verifier(ABC):
         chunks: list[str] = []
         current: list[str] = []
         size = 0
-        for start, end in regex_sentences(text):
-            sentence = text[start:end]
+        for sentence in self.units(text):
             length = self.count_tokens(sentence)
             if current and size + length > limit:
                 chunks.append(" ".join(current))
@@ -147,6 +164,30 @@ class Verifier(ABC):
         if current:
             chunks.append(" ".join(current))
         return chunks
+
+    def units(self, text: str) -> list[str]:
+        """Sentences of every line, with sentences over `chunk_tokens` cut into words."""
+        limit = self.config.chunk_tokens
+        units: list[str] = []
+        for line in text.splitlines():
+            for start, end in regex_sentences(line):
+                sentence = line[start:end]
+                if self.count_tokens(sentence) <= limit:
+                    units.append(sentence)
+                    continue
+                # Word counts add up to about the count of the joined words.
+                window: list[str] = []
+                size = 0
+                for word in sentence.split():
+                    length = self.count_tokens(word)
+                    if window and size + length > limit:
+                        units.append(" ".join(window))
+                        window, size = [], 0
+                    window.append(word)
+                    size += length
+                if window:
+                    units.append(" ".join(window))
+        return units
 
     def score_all(self, pairs: Sequence[Pair]) -> dict[Pair, float]:
         """Score pairs, reading and filling the cache, in length-sorted batches."""
@@ -160,7 +201,8 @@ class Verifier(ABC):
                 scores[pair] = float(cached)
         missing.sort(key=lambda pair: len(pair[0]) + len(pair[1]))
         size = self.config.batch_size
-        for start in range(0, len(missing), size):
+        steps = range(0, len(missing), size)
+        for start in tqdm(steps, desc=self.name, unit="batch", disable=len(steps) < 10):
             batch = missing[start : start + size]
             for pair, score in zip(batch, self.score_pairs(batch), strict=True):
                 if not (math.isfinite(score) and 0 <= score <= 1):
@@ -182,7 +224,7 @@ class Verifier(ABC):
         passage_scores: list[PassageScore] = []
         best: tuple[float, Passage, str] | None = None
         for passage in selected:
-            parts = chunks[passage.passage_id]
+            parts = chunks[passage.text]
             score, span = max(
                 ((scores[(premise(passage, chunk), claim.text)], chunk) for chunk in parts),
                 key=lambda scored: scored[0],
@@ -195,7 +237,7 @@ class Verifier(ABC):
             if best is None or score > best[0]:
                 best = (score, passage, span)
         score = best[0] if best else 0.0
-        split = best is not None and len(chunks[best[1].passage_id]) > 1
+        split = best is not None and len(chunks[best[1].text]) > 1
         return VerificationResult(
             claim=claim,
             score=score,
@@ -242,7 +284,8 @@ class HFVerifier(Verifier):
         """Load the model on `self.device` with the configured dtype."""
 
     def count_tokens(self, text: str) -> int:
-        return len(self.tokenizer(text, add_special_tokens=False)["input_ids"])
+        # verbose=False: counting a long context is fine; only model inputs must fit.
+        return len(self.tokenizer(text, add_special_tokens=False, verbose=False)["input_ids"])
 
     def truncate(self, text: str, max_tokens: int) -> str:
         """Cut text to at most `max_tokens` tokens."""

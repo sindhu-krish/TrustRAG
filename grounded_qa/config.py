@@ -236,6 +236,55 @@ class EvalConfig(Section):
     calibration_bins: int = Field(gt=0)
 
 
+class VerifierSpec(Section):
+    """One verifier to validate: these fields replace those of `verifier`."""
+
+    kind: Literal["minicheck", "nli", "llm_judge"]
+    model_name: str
+    dtype: Dtype
+    max_input_tokens: int = Field(gt=0)
+    batch_size: int = Field(gt=0)
+
+
+class RAGTruthSource(Section):
+    """The RAGTruth release on GitHub, pinned to a commit and checked by hash."""
+
+    repository: str  # owner/name on GitHub
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    sha256: dict[Literal["response", "source_info"], str]
+
+
+class AggreFactSource(Section):
+    """LLM-AggreFact on the Hugging Face Hub. It is gated: it needs a token."""
+
+    enabled: bool
+    path: str
+    revision: str
+
+
+class ValidationConfig(Section):
+    """How `scripts/validate_verifier.py` measures verifier accuracy.
+
+    The threshold is chosen on the dev sample and reported on the test sample.
+    RAGTruth: dev from its train split, test from its test split, which share no
+    source documents. LLM-AggreFact: its own dev and test splits.
+    """
+
+    ragtruth: RAGTruthSource
+    aggrefact: AggreFactSource
+    sample_size: int = Field(gt=0)  # Per dataset and split, stratified by task and label.
+    threshold_objective: Literal["balanced_accuracy", "f1_unsupported"]
+    verifiers: tuple[VerifierSpec, ...] = Field(min_length=1)
+    include_llm_judge: bool
+    llm_judge: VerifierSpec
+
+    @model_validator(mode="after")
+    def _judge_is_a_judge(self) -> ValidationConfig:
+        if self.llm_judge.kind != "llm_judge":
+            raise ValueError("validation.llm_judge.kind must be llm_judge")
+        return self
+
+
 class RuntimeConfig(Section):
     """Where and how the run executes. Never part of a cache key."""
 
@@ -266,6 +315,7 @@ class Config(Section):
     policy: PolicyConfig
     gate: GateConfig
     eval: EvalConfig
+    validation: ValidationConfig
     runtime: RuntimeConfig
 
     @model_validator(mode="after")
@@ -293,6 +343,7 @@ class Config(Section):
     @model_validator(mode="after")
     def _tiny_mode_is_tiny(self) -> Config:
         largest = max(self.data.max_calibration_examples, self.data.max_eval_examples)
+        largest = max(largest, self.validation.sample_size)
         if self.runtime.tiny_mode and largest > TINY_MAX_EXAMPLES:
             raise ValueError(f"tiny_mode allows at most {TINY_MAX_EXAMPLES} examples per split")
         return self

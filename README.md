@@ -68,6 +68,16 @@ python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag -
 python scripts/evaluate.py traces/tiny/no_rag_popqa_*.jsonl traces/tiny/vanilla_rag_popqa_*.jsonl
 ```
 
+Before the verifier drives corrections, measure its accuracy on RAGTruth (and
+LLM-AggreFact, which is gated: it needs an `HF_TOKEN` with access):
+
+```
+python scripts/validate_verifier.py --config configs/tiny.yaml
+```
+
+It writes metrics, scores, calibration bins, a reliability plot, a precision-recall
+plot and a plain-English summary to `<runtime.results_dir>/verifier/`.
+
 `run_pipeline.py` writes one JSON line per question to `runtime.trace_dir` and skips
 questions already there, so the same command resumes an interrupted run.
 

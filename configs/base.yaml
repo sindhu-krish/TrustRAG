@@ -151,6 +151,39 @@ eval:
   confidence_level: 0.95
   calibration_bins: 10
 
+# Measuring verifier accuracy: scripts/validate_verifier.py
+validation:
+  ragtruth:
+    repository: ParticleMedia/RAGTruth
+    revision: c103204b9ce28d6bbad859304bf30de72b8ed8fe
+    sha256:
+      response: e4c2e4ac24fff676d8984cc61c35d791612fadc58015335d97dd632375e18073
+      source_info: 0dffc26ea9f3c1c3d7c7e8336b56ef1646e3cec876edffcca3c9c624d12d578b
+  aggrefact:
+    enabled: true         # gated on the Hub: skipped with a notice without access
+    path: lytang/LLM-AggreFact
+    revision: 981dfd0bd8e58e7238a9ab92b2e6ea44bce918e4
+  sample_size: 1000       # sentences per dataset and split (dev, test)
+  threshold_objective: balanced_accuracy  # balanced_accuracy | f1_unsupported
+  verifiers:              # each replaces these fields of `verifier`; scope is `retrieved`
+    - kind: minicheck
+      model_name: lytang/MiniCheck-Flan-T5-Large
+      dtype: float32
+      max_input_tokens: 2048
+      batch_size: 16
+    - kind: nli
+      model_name: cross-encoder/nli-deberta-v3-large
+      dtype: float32      # DeBERTa-v3 can overflow in float16
+      max_input_tokens: 512
+      batch_size: 32
+  include_llm_judge: false  # the LLM judge ablation, from another family than the generator
+  llm_judge:
+    kind: llm_judge
+    model_name: microsoft/Phi-3.5-mini-instruct
+    dtype: float16
+    max_input_tokens: 2048
+    batch_size: 4
+
 runtime:
   device: cuda            # auto | cpu | cuda | cuda:N
   generator_device: null  # null means: use `device`

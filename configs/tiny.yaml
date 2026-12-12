@@ -46,6 +46,23 @@ gate:
 eval:
   num_bootstrap: 100
 
+validation:
+  aggrefact:
+    enabled: false        # gated, and too large for tiny mode
+  sample_size: 40
+  verifiers:
+    - kind: nli
+      model_name: cross-encoder/nli-deberta-v3-xsmall
+      dtype: float32
+      max_input_tokens: 512
+      batch_size: 8
+  llm_judge:
+    kind: llm_judge
+    model_name: HuggingFaceTB/SmolLM2-135M-Instruct
+    dtype: float32
+    max_input_tokens: 1024
+    batch_size: 4
+
 runtime:
   device: cpu
   tiny_mode: true

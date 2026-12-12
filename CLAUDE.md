@@ -70,6 +70,11 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 - MiniCheck is reimplemented from the official code (commit b58b9fa) rather than
   installed, and a test checks it against the official README's probabilities. Keep
   its input format: "predict: " + premise + EOS + claim for Flan-T5.
+- Verifier validation (`scripts/validate_verifier.py`) chooses each threshold on the
+  dev sample and reports only on the test sample. RAGTruth dev comes from its train
+  split and test from its test split; they share no source documents, and the script
+  fails if they ever do. The RAGTruth files are pinned to a commit and checked by
+  sha256.
 - Verifier scores are cached per (premise chunk, claim, scoring settings). The
   threshold and scope are not in the key: changing them reuses every score.
 - Claims keep citation numbers that name no retrieved passage, in `invalid_citations`,
@@ -109,6 +114,7 @@ python scripts/check_config.py --config configs/tiny.yaml
 python scripts/build_index.py --config configs/tiny.yaml
 python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
 python scripts/evaluate.py traces/tiny/*.jsonl
+python scripts/validate_verifier.py --config configs/tiny.yaml
 ```
 
 ## Status
