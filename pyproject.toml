@@ -28,6 +28,7 @@ dependencies = [
     "numpy>=2.0,<3",
     "pandas>=2.2,<3",
     "scikit-learn>=1.5,<2",
+    "scipy>=1.11,<2",  # The Clopper-Pearson bound of the gate threshold.
     "matplotlib>=3.9,<4",
     "tqdm>=4.66,<5",
     "gradio>=6.0,<7",

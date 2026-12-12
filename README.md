@@ -11,9 +11,9 @@ supported, the system abstains. The LLM never judges its own output.
 Besides accuracy, the project measures **harm rate**: how often correction turns a
 correct answer into a wrong one.
 
-> **Status:** the `no_rag` and `vanilla_rag` baselines run end to end, and claims can
-> be split and verified. Correction, abstention and the demo are still interfaces
-> that raise `NotImplementedError`.
+> **Status:** the `no_rag` and `vanilla_rag` baselines and `verified_rag` (verify,
+> correct, gate) run end to end, and the gate threshold can be calibrated. The harm and
+> calibration metrics and the demo are still interfaces that raise `NotImplementedError`.
 
 ## Layout
 
@@ -67,6 +67,30 @@ python scripts/run_pipeline.py --config configs/tiny.yaml --method no_rag --data
 python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
 python scripts/evaluate.py traces/tiny/no_rag_popqa_*.jsonl traces/tiny/vanilla_rag_popqa_*.jsonl
 ```
+
+`verified_rag` adds claim splitting, verification, a correction policy and the answer
+gate. The policy comes from `policy.kind` (`selective`, `rewrite` or `none`);
+`selective` with `policy.reretrieval=false` and `policy.repair=false` deletes
+unsupported claims only. Each variant writes its own trace file:
+
+```
+python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20
+python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20 --set policy.kind=rewrite
+```
+
+With `gate.threshold_source: calibrated` (the full configs), the gate threshold is
+fitted later on calibration-split traces (`--split calibration`), so these runs record
+each answer's support fraction and leave the decision for then:
+
+```
+python scripts/run_pipeline.py --config configs/kaggle.yaml --method verified_rag --dataset popqa --n 200 --split calibration
+python scripts/calibrate_gate.py --config configs/kaggle.yaml /kaggle/working/traces/verified_rag-selective_popqa_calibration_*.jsonl
+python scripts/evaluate.py /kaggle/working/traces/verified_rag-selective_popqa_<hash>.jsonl --gate /kaggle/working/results/gate/<file>.json
+```
+
+Each dataset gets the lowest threshold whose upper confidence bound on the error rate
+of answered calibration questions is within `gate.target_risk`. If none is, the script
+says so instead of saving a threshold.
 
 Before the verifier drives corrections, measure its accuracy on RAGTruth (and
 LLM-AggreFact, which is gated: it needs an `HF_TOKEN` with access):

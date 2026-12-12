@@ -51,11 +51,23 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   the stages together.
 - Stages depend on abstract base classes, so tests can pass in fakes.
 - The correction policies are the experimental variable. `selective` is the
-  method; `none`, `delete` and `regenerate` are baselines.
+  method; `none` (the draft) and `rewrite` (intrinsic self-refine) are baselines.
+  `selective` with `reretrieval` and `repair` both off is the delete-only baseline,
+  and each flag alone is an ablation.
 
 ## Research invariants
 
 - Fit the gate threshold on the calibration split only, never on the eval split.
+  Traces record their split (`TraceRecord.split`); run calibration traces with
+  `run_pipeline.py --split calibration`.
+- The calibrated threshold is fitted per dataset: the lowest whose Clopper-Pearson
+  upper bound (at `gate.risk_confidence`) on the error rate of answered questions is
+  within `gate.target_risk`. Thresholds are tested from the highest down and the
+  search stops at the first failure (fixed-sequence testing), so no multiple-testing
+  correction is needed. Answering an unanswerable question counts as an error. If no
+  threshold meets the target, calibration fails; it never falls back to a default.
+- A fitted threshold applies only to eval traces of the experiment it was fitted on
+  (same experiment hash), never to calibration traces.
 - The pipeline never receives gold answers.
 - PopQA's calibration and eval halves are split by question text. Do not make the
   split depend on the seed.
@@ -66,7 +78,15 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
 - The gate divides supported claims by the number of claims in the **draft**.
   Deleted claims count as unsupported. Otherwise deletion makes every answer look
   fully supported and the gate never abstains.
-- Supported claims keep their exact wording in the selective policy.
+- Supported claims keep their exact wording in the selective policy, and it never
+  re-verifies, re-retrieves for or repairs them. A claim re-retrieval supports keeps
+  its wording too; only its citations change.
+- A repair is accepted only when the external verifier supports the rewrite. At most
+  `policy.max_repairs` rewrites per claim; a NONE reply ends the attempts.
+- The `rewrite` baseline's prompt holds the question, passages and draft only, never
+  a verifier score or label. Its answer is verified afterwards, for reporting only.
+- Re-retrieved passages go after the draft's, so draft citation numbers stay valid.
+  Every policy action is logged in `CorrectionResult.actions` for auditing.
 - MiniCheck is reimplemented from the official code (commit b58b9fa) rather than
   installed, and a test checks it against the official README's probabilities. Keep
   its input format: "predict: " + premise + EOS + claim for Flan-T5.
@@ -113,6 +133,8 @@ python -m pytest
 python scripts/check_config.py --config configs/tiny.yaml
 python scripts/build_index.py --config configs/tiny.yaml
 python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
+python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20
+python scripts/calibrate_gate.py --config configs/tiny.yaml traces/tiny/verified_rag-*_calibration_*.jsonl
 python scripts/evaluate.py traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
 ```
@@ -122,7 +144,11 @@ python scripts/validate_verifier.py --config configs/tiny.yaml
 Working: config, utils, dataset loaders, offline indexing, the hybrid retriever with
 reranking, the generator, the `no_rag` and `vanilla_rag` baselines with traces and
 answer metrics (EM, token F1, contains), sentence-level claim splitting, and claim
-verification (MiniCheck, NLI, and the LLM judge ablation). Still interfaces that raise
-`NotImplementedError`: atomic claim splitting (on purpose: see `AtomicClaimSplitter`),
-correction policies, the gate, the harm and calibration metrics, and the demo. Search
-for `TODO`.
+verification (MiniCheck, NLI, and the LLM judge ablation), verifier validation, and the
+correction policies (`none`, `rewrite`, `selective` with its ablation flags), the
+support-fraction gate, `verified_rag`, which wires them together, and fitting the
+gate threshold. With a calibrated threshold, runs record `support_fraction` and leave
+`decision` None; `calibrate_gate.py` fits the thresholds on calibration traces and
+`evaluate.py --gate` applies them. Still interfaces that raise `NotImplementedError`:
+atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, the
+harm and calibration metrics, and the demo. Search for `TODO`.

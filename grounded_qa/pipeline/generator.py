@@ -27,11 +27,22 @@ class Generator(ABC):
         """Answer from numbered passages, ending every sentence with citations like [1][3]."""
 
     @abstractmethod
-    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> str | None:
-        """Rewrite one unsupported claim from new evidence.
+    def rewrite_answer(
+        self, question: str, draft: str, passages: Sequence[ScoredPassage]
+    ) -> Generation:
+        """Review a whole draft and fix any errors: the self-refine baseline.
 
-        Returns None if the model offers no rewrite. A returned sentence is only
-        a proposal: the policy must send it through the verifier.
+        The prompt shows only the question, the passages and the draft. No
+        verifier signal may go into it.
+        """
+
+    @abstractmethod
+    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> Generation:
+        """Rewrite one unsupported claim as one sentence from numbered evidence.
+
+        The reply is raw text: a cited sentence, or NONE when the evidence
+        supports no version of the claim. It is only a proposal: the policy parses
+        it and sends it through the verifier.
         """
 
 
@@ -66,9 +77,28 @@ class HFGenerator(Generator):
         kept = fit_passages(passages, render, self.count_tokens, self.config.max_input_tokens)
         return self._generate(render(kept), passages_used=len(kept))
 
-    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> str | None:
-        # TODO: fill `repair_prompt` and map a NONE reply to None.
-        raise NotImplementedError
+    def rewrite_answer(
+        self, question: str, draft: str, passages: Sequence[ScoredPassage]
+    ) -> Generation:
+        def render(kept: Sequence[ScoredPassage]) -> str:
+            prompt = self.config.rewrite_prompt.format(
+                question=question, evidence=format_evidence(kept), draft=draft
+            )
+            return self.chat(prompt)
+
+        kept = fit_passages(passages, render, self.count_tokens, self.config.max_input_tokens)
+        return self._generate(render(kept), passages_used=len(kept))
+
+    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> Generation:
+        def render(kept: Sequence[ScoredPassage]) -> str:
+            prompt = self.config.repair_prompt.format(
+                question=question, evidence=format_evidence(kept), claim=claim.text
+            )
+            return self.chat(prompt)
+
+        # Dropping passages from the end keeps the numbering of the others.
+        kept = fit_passages(evidence, render, self.count_tokens, self.config.max_input_tokens)
+        return self._generate(render(kept), passages_used=len(kept))
 
     def chat(self, prompt: str) -> str:
         """Wrap a prompt in the model's chat template, ready for the reply."""

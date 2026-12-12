@@ -84,9 +84,15 @@ def is_correct(prediction: str | None, example: QAExample, config: EvalConfig) -
 
     Any prediction for an unanswerable question is wrong.
     """
-    if not example.answerable:
+    return judge(prediction, example.gold_answers, example.answerable, config)
+
+
+def judge(
+    prediction: str | None, golds: Sequence[str], answerable: bool, config: EvalConfig
+) -> bool:
+    """`is_correct` for a prediction whose gold answers come from a trace."""
+    if not answerable:
         return False
-    golds = example.gold_answers
     if config.correctness_metric == "contains":
         return bool(contains_answer(prediction, golds))
     if config.correctness_metric == "exact_match":

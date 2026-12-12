@@ -14,6 +14,7 @@ COLUMNS = (
     "dataset",
     "n",
     "unans.",
+    "answered",
     "EM",
     "F1",
     "contains",
@@ -26,16 +27,24 @@ COLUMNS = (
 
 
 def summarize(records: Iterable[TraceRecord]) -> list[dict[str, str]]:
-    """Return one table row per (method, dataset).
+    """Return one table row per (method, dataset), verified_rag labelled by its policy.
 
     Answer metrics are averaged over answerable questions only; `unans.` counts the
-    others. `cited` is the mean share of cited sentences, and `seconds` the mean
+    others. `answered` is the share of questions given an answer: below 100 only when
+    the gate withholds some or correction deleted every claim. Withheld answers
+    score 0. `cited` is the mean share of cited sentences, and `seconds` the mean
     latency, which is only meaningful when `cached` is 0.
     """
     groups: defaultdict[tuple[str, str], list[TraceRecord]] = defaultdict(list)
     for record in records:
-        groups[(record.result.method, record.result.dataset)].append(record)
+        groups[(method_label(record), record.result.dataset)].append(record)
     return [_row(method, dataset, group) for (method, dataset), group in sorted(groups.items())]
+
+
+def method_label(record: TraceRecord) -> str:
+    """The method, with the correction policy for verified_rag."""
+    correction = record.result.correction
+    return f"{record.result.method}:{correction.policy}" if correction else record.result.method
 
 
 def format_table(rows: Sequence[dict[str, str]]) -> str:
@@ -72,6 +81,7 @@ def _row(method: str, dataset: str, records: Sequence[TraceRecord]) -> dict[str,
         "dataset": dataset,
         "n": str(len(records)),
         "unans.": str(len(records) - len(answerable)),
+        "answered": f"{100 * mean(r.result.final_answer is not None for r in records):.0f}",
         "EM": score(exact_match),
         "F1": score(token_f1),
         "contains": score(contains_answer),

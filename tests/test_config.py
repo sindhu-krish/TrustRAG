@@ -40,8 +40,8 @@ def test_kaggle_is_the_same_experiment_as_base() -> None:
 
 
 def test_overrides_are_typed() -> None:
-    config = load_config(TINY, ["policy.kind=delete", "gate.enabled=false", "retriever.top_k=2"])
-    assert config.policy.kind == "delete"
+    config = load_config(TINY, ["policy.kind=rewrite", "gate.enabled=false", "retriever.top_k=2"])
+    assert config.policy.kind == "rewrite"
     assert config.gate.enabled is False
     assert config.retriever.top_k == 2
 

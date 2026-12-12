@@ -1,19 +1,167 @@
-"""Running experiments over a whole split."""
+"""Running experiments over a whole split, and fitting and applying the gate."""
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Literal
+
+from pydantic import Field
 
 from grounded_qa.config import Config
+from grounded_qa.eval.metrics import judge
+from grounded_qa.pipeline.gate import fit_threshold
+from grounded_qa.types import GateDecision, Record, TraceRecord
+from grounded_qa.utils.files import atomic_path
+from grounded_qa.utils.hashing import to_json
 
 
-def calibrate_gate(config: Config) -> Path:
-    """Fit the abstention threshold on the calibration split and save it.
+class DatasetThreshold(Record):
+    """The gate threshold fitted for one dataset, with its calibration numbers."""
 
-    Returns the path of the saved file, which records the experiment hash so
-    that a threshold cannot be reused with a different setup.
+    threshold: float = Field(ge=0, le=1)
+    examples: int = Field(ge=0)  # Calibration questions.
+    with_text: int = Field(ge=0)  # Of those, answers with text: the ones fitted on.
+    answered: int = Field(ge=0)
+    errors: int = Field(ge=0)
+    risk_upper_bound: float = Field(ge=0, le=1)
+
+
+class GateCalibration(Record):
+    """Fitted gate thresholds, tied to the experiment their traces came from."""
+
+    experiment_hash: str  # Of the calibration traces; eval traces must match it.
+    policy: str
+    correctness_metric: str
+    target_risk: float = Field(gt=0, lt=1)
+    risk_confidence: float = Field(gt=0, lt=1)
+    method: Literal["clopper_pearson_fixed_sequence"]
+    thresholds: dict[str, DatasetThreshold]
+
+
+def answer_before_gate(record: TraceRecord) -> str | None:
+    """The corrected answer of a verified_rag trace, or None if no text is left."""
+    correction = record.result.correction
+    if correction is None:
+        raise ValueError("only verified_rag traces have a corrected answer")
+    return correction.text.strip() or None
+
+
+def calibrate_gate(config: Config, records: Sequence[TraceRecord]) -> GateCalibration:
+    """Fit one gate threshold per dataset on calibration-split verified_rag traces.
+
+    Correctness uses `eval` from `config`, and the target risk and confidence come
+    from its `gate` section. Every trace must come from one experiment.
+
+    Raises:
+        ValueError: if a trace is not a calibration verified_rag trace, the traces
+            mix experiments, or no threshold meets the target on some dataset.
     """
-    raise NotImplementedError  # TODO
+    if not records:
+        raise ValueError("no calibration traces given")
+    for record in records:
+        if record.split != "calibration" or record.result.method != "verified_rag":
+            raise ValueError(
+                f"{record.result.example_id}: the gate is fitted on calibration-split "
+                "verified_rag traces only"
+            )
+    hashes = {record.experiment_hash for record in records}
+    if len(hashes) > 1:
+        raise ValueError(f"the traces come from {len(hashes)} experiments; give one")
+    policies = {answer_policy(record) for record in records}
+    by_dataset: defaultdict[str, list[TraceRecord]] = defaultdict(list)
+    for record in records:
+        by_dataset[record.result.dataset].append(record)
+    gate, evaluation = config.gate, config.eval
+    thresholds = {}
+    for dataset, group in sorted(by_dataset.items()):
+        texts = [(record, answer_before_gate(record)) for record in group]
+        kept = [(record, text) for record, text in texts if text is not None]
+        fit = fit_threshold(
+            [record.result.support_fraction or 0.0 for record, _ in kept],
+            [judge(text, r.gold_answers, r.answerable, evaluation) for r, text in kept],
+            gate.target_risk,
+            gate.risk_confidence,
+        )
+        if fit is None:
+            raise ValueError(
+                f"{dataset}: no threshold keeps the {gate.risk_confidence:.0%} upper bound "
+                f"on the risk within {gate.target_risk} ({len(kept)} calibration answers). "
+                "Raise gate.target_risk or run more calibration questions."
+            )
+        thresholds[dataset] = DatasetThreshold(
+            threshold=fit.threshold,
+            examples=len(group),
+            with_text=len(kept),
+            answered=fit.answered,
+            errors=fit.errors,
+            risk_upper_bound=fit.risk_upper_bound,
+        )
+    return GateCalibration(
+        experiment_hash=hashes.pop(),
+        policy=policies.pop(),
+        correctness_metric=evaluation.correctness_metric,
+        target_risk=gate.target_risk,
+        risk_confidence=gate.risk_confidence,
+        method="clopper_pearson_fixed_sequence",
+        thresholds=thresholds,
+    )
+
+
+def answer_policy(record: TraceRecord) -> str:
+    """The correction policy of a verified_rag trace."""
+    correction = record.result.correction
+    if correction is None:
+        raise ValueError("only verified_rag traces have a policy")
+    return correction.policy
+
+
+def save_calibration(config: Config, calibration: GateCalibration) -> Path:
+    """Write the fitted thresholds to <results_dir>/gate/ and return the path."""
+    name = (
+        f"{calibration.policy}_{calibration.experiment_hash[:10]}"
+        f"_risk{calibration.target_risk}_conf{calibration.risk_confidence}.json"
+    )
+    path = config.runtime.results_dir / "gate" / name
+    with atomic_path(path) as temporary:
+        temporary.write_text(to_json(calibration) + "\n", encoding="utf-8")
+    return path
+
+
+def apply_gate(record: TraceRecord, calibration: GateCalibration) -> TraceRecord:
+    """Decide a verified_rag eval trace with the fitted threshold of its dataset.
+
+    Traces whose gate already decided (a fixed threshold) are returned unchanged.
+
+    Raises:
+        ValueError: if the trace is from the calibration split or another
+            experiment, or its dataset has no fitted threshold.
+    """
+    result = record.result
+    if result.method != "verified_rag" or result.decision is not None:
+        return record
+    if record.split == "calibration":
+        raise ValueError("the fitted threshold is never applied to calibration traces")
+    if record.experiment_hash != calibration.experiment_hash:
+        raise ValueError(
+            f"{result.example_id}: the trace is from experiment {record.experiment_hash[:10]}, "
+            f"the thresholds from {calibration.experiment_hash[:10]}"
+        )
+    if result.dataset not in calibration.thresholds:
+        raise ValueError(f"no threshold was fitted for {result.dataset}")
+    threshold = calibration.thresholds[result.dataset].threshold
+    text = answer_before_gate(record)
+    confidence = result.support_fraction or 0.0
+    decision = GateDecision(
+        answer=text is not None and confidence >= threshold,
+        confidence=confidence,
+        threshold=threshold,
+    )
+    gated = result.model_copy(
+        update={"decision": decision, "final_answer": text if decision.answer else None}
+    )
+    return record.model_copy(update={"result": type(result).model_validate(gated.model_dump())})
 
 
 def run_evaluation(config: Config) -> Path:

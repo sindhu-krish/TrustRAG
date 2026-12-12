@@ -124,6 +124,29 @@ def build_splitter(config: SplitterConfig) -> ClaimSplitter:
     return SentenceSplitter(config)
 
 
+def parse_claim(
+    text: str,
+    claim_id: int,
+    sentence_index: int,
+    passage_ids: Sequence[str],
+    bullet: bool = False,
+) -> Claim | None:
+    """Turn one generated sentence into a claim, or None if it has no words.
+
+    Everything in `text` becomes one claim, even several sentences, so that a
+    rewrite replaces exactly the claim it was asked to replace. A leading list
+    marker is dropped. Citation numbers refer to `passage_ids`, from [1].
+    """
+    stripped = text.strip()
+    marker = BULLET.match(stripped)
+    clean, markers = remove_citations(stripped[marker.end() :] if marker else stripped)
+    clean = tidy(clean)
+    if not WORD.search(clean):
+        return None
+    numbers = [number for _, found in markers for number in found]
+    return make_claim(claim_id, _Piece(clean, numbers, sentence_index), bullet, passage_ids)
+
+
 def reassemble(claims: Sequence[Claim]) -> str:
     """Rebuild an answer from the claims that are not deleted, with their citations.
 

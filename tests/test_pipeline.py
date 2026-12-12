@@ -120,8 +120,13 @@ class FakeGenerator(Generator):
             passages_used=len(passages) - 1,
         )
 
-    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> None:
-        return None
+    def rewrite_answer(
+        self, question: str, draft: str, passages: Sequence[ScoredPassage]
+    ) -> Generation:
+        raise AssertionError("the baselines never rewrite")
+
+    def repair(self, question: str, claim: Claim, evidence: Sequence[ScoredPassage]) -> Generation:
+        raise AssertionError("the baselines never repair")
 
 
 def test_pipeline_methods(tmp_path: Path) -> None:

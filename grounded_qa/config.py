@@ -152,6 +152,7 @@ class GeneratorConfig(Section):
     repetition_penalty: float = Field(gt=0)
     closed_book_prompt: str
     cited_answer_prompt: str
+    rewrite_prompt: str  # The self-refine baseline: no verifier signal in it.
     repair_prompt: str
 
     @field_validator("closed_book_prompt")
@@ -163,6 +164,11 @@ class GeneratorConfig(Section):
     @classmethod
     def _cited_answer_fields(cls, prompt: str) -> str:
         return _require_fields(prompt, {"question", "evidence"})
+
+    @field_validator("rewrite_prompt")
+    @classmethod
+    def _rewrite_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question", "evidence", "draft"})
 
     @field_validator("repair_prompt")
     @classmethod
@@ -209,12 +215,19 @@ class VerifierConfig(Section):
 
 
 class PolicyConfig(Section):
-    """What happens to unsupported claims."""
+    """What happens to unsupported claims.
 
-    kind: Literal["selective", "delete", "regenerate", "none"]
-    max_repair_rounds: int = Field(ge=1)
-    repair_top_k: int = Field(gt=0)
-    on_failed_repair: Literal["delete", "keep"]
+    `selective` is the method. With `reretrieval` and `repair` both off it is the
+    delete-only baseline; each flag alone is an ablation. `rewrite` is the
+    intrinsic self-refine baseline and `none` the uncorrected draft.
+    """
+
+    kind: Literal["none", "rewrite", "selective"]
+    reretrieval: bool  # Search again with the claim before giving up on it.
+    query_with_question: bool  # Put the question in front of the claim in that search.
+    repair_top_k: int = Field(gt=0)  # Passages per re-retrieval.
+    repair: bool  # Ask the generator to rewrite the claim; off: delete-only.
+    max_repairs: int = Field(ge=1)  # Rewrite attempts per claim.
 
 
 class GateConfig(Section):
@@ -224,6 +237,7 @@ class GateConfig(Section):
     threshold_source: Literal["calibrated", "fixed"]
     min_supported_fraction: float = Field(ge=0, le=1)
     target_risk: float = Field(gt=0, lt=1)
+    risk_confidence: float = Field(gt=0, lt=1)  # Of the upper bound on the risk.
 
 
 class EvalConfig(Section):

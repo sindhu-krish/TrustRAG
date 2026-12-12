@@ -199,32 +199,91 @@ class VerificationResult(Record):
 
 
 class ClaimAction(str, Enum):
-    """What the correction policy did with a claim."""
+    """What a correction policy did with one draft claim."""
 
-    KEPT = "kept"
-    REPAIRED = "repaired"
-    DELETED = "deleted"
+    KEPT = "kept"  # Supported from the start; untouched.
+    RESUPPORTED = "resupported"  # Supported by re-retrieved passages; only citations changed.
+    REPAIRED = "repaired"  # Rewritten, and the rewrite passed the verifier.
+    DELETED = "deleted"  # Still unsupported after every allowed step.
+    UNCHANGED = "unchanged"  # Unsupported, but the policy does not correct (`none`).
 
 
-class ClaimOutcome(Record):
-    """The history of one draft claim through correction."""
+class RepairAttempt(Record):
+    """One generator rewrite of a claim and the verifier's judgement of it."""
 
-    before: VerificationResult
+    proposal: Generation  # The generator's raw reply.
+    claim: Claim | None  # The parsed rewrite; None when the reply was NONE or empty.
+    verification: VerificationResult | None  # None when there was nothing to verify.
+    accepted: bool
+
+
+class ActionLog(Record):
+    """Everything a policy did to one draft claim, for auditing it later."""
+
+    claim_id: int
     action: ClaimAction
-    after: VerificationResult | None  # None exactly when the claim was deleted.
+    before: Claim
+    after: Claim | None  # None exactly when the claim was deleted.
+    verification_before: VerificationResult
+    verification_after: VerificationResult | None  # The final claim's verification.
+    query: str | None  # The re-retrieval query, if one was sent.
+    passages_added: tuple[str, ...]  # Ids of the passages re-retrieval added.
+    attempts: tuple[RepairAttempt, ...]
+
+    @property
+    def score_before(self) -> float:
+        """The draft claim's support score."""
+        return self.verification_before.score
+
+    @property
+    def score_after(self) -> float | None:
+        """The final claim's support score, or None if the claim was deleted."""
+        return self.verification_after.score if self.verification_after else None
 
     @model_validator(mode="after")
-    def _deleted_claims_have_no_verdict(self) -> ClaimOutcome:
-        if (self.action is ClaimAction.DELETED) != (self.after is None):
+    def _deleted_claims_have_no_after(self) -> ActionLog:
+        deleted = self.action is ClaimAction.DELETED
+        if deleted != (self.after is None) or deleted != (self.verification_after is None):
             raise ValueError("`after` must be None exactly when the claim was deleted")
+        if self.before.claim_id != self.claim_id:
+            raise ValueError("`before` must be the logged claim")
         return self
 
 
 class CorrectionResult(Record):
-    """The corrected answer, with one outcome per draft claim (deleted ones too)."""
+    """A corrected answer, with the record of how it came about.
 
+    For `none` and `selective`, `final_claims` has one entry per draft claim, in
+    order, deleted ones included with status deleted, and `actions` one entry per
+    draft claim. For `rewrite`, the final claims are those of the new answer, and
+    `actions` is empty: its claims do not map onto the draft's.
+    Citation numbers in `text` refer to `passages`, numbered from [1].
+    """
+
+    policy: str
     text: str
-    outcomes: tuple[ClaimOutcome, ...]
+    final_claims: tuple[Claim, ...]
+    final_verifications: tuple[VerificationResult | None, ...]  # None for deleted claims.
+    passages: tuple[ScoredPassage, ...]
+    actions: tuple[ActionLog, ...]
+    rewrite: Generation | None  # The whole-answer rewrite, for `rewrite` only.
+    extra_seconds: float = Field(ge=0)  # Wall time of the policy. Cached calls make it small.
+    extra_prompt_tokens: int = Field(ge=0)
+    extra_completion_tokens: int = Field(ge=0)
+
+    @property
+    def extra_tokens(self) -> int:
+        """All generator tokens spent on correction."""
+        return self.extra_prompt_tokens + self.extra_completion_tokens
+
+    @model_validator(mode="after")
+    def _aligned(self) -> CorrectionResult:
+        if len(self.final_claims) != len(self.final_verifications):
+            raise ValueError("one final verification per final claim")
+        for claim, verification in zip(self.final_claims, self.final_verifications, strict=True):
+            if (claim.status is ClaimStatus.DELETED) != (verification is None):
+                raise ValueError("deleted claims, and only they, have no final verification")
+        return self
 
 
 class GateDecision(Record):
@@ -235,15 +294,20 @@ class GateDecision(Record):
     threshold: float = Field(ge=0, le=1)
 
 
-Method = Literal["no_rag", "vanilla_rag"]
+Method = Literal["no_rag", "vanilla_rag", "verified_rag"]
 
 
 class PipelineResult(Record):
     """Everything produced for one question.
 
-    The baselines answer with their draft. The full method will also fill
-    `correction` and `decision`, and keep the draft, because harm rate compares the
-    draft with the corrected text and must not depend on the gate.
+    The baselines answer with their draft. `verified_rag` also fills the draft's
+    claims and verifications, `correction` and `support_fraction`, and keeps the
+    draft, because harm rate compares the draft with the corrected text and must not
+    depend on the gate.
+
+    `decision` is None for `verified_rag` when the gate threshold is calibrated:
+    it is fitted on calibration-split traces afterwards and applied to
+    `support_fraction` then. Until that, `final_answer` is the corrected text.
     """
 
     example_id: str
@@ -255,18 +319,38 @@ class PipelineResult(Record):
     final_answer: str | None  # None when the system abstains.
     stage_seconds: dict[str, float]
     cache_hits: int = Field(ge=0)  # Latencies are only real when this is 0.
+    claims: tuple[Claim, ...] = ()  # The draft's claims, for verified_rag.
+    verifications: tuple[VerificationResult, ...] = ()  # One per draft claim.
     correction: CorrectionResult | None = None
+    support_fraction: float | None = Field(default=None, ge=0, le=1)  # The gate's input.
     decision: GateDecision | None = None
+
+    @model_validator(mode="after")
+    def _verified_rag_is_complete(self) -> PipelineResult:
+        verified = self.method == "verified_rag"
+        if verified != (self.correction is not None) or verified != (
+            self.support_fraction is not None
+        ):
+            raise ValueError("verified_rag, and only it, has a correction and a support fraction")
+        if len(self.claims) != len(self.verifications):
+            raise ValueError("one verification per draft claim")
+        if self.decision is not None and not verified:
+            raise ValueError("only verified_rag has a gate decision")
+        if self.decision is not None and not self.decision.answer and self.final_answer is not None:
+            raise ValueError("a withheld answer must have final_answer None")
+        return self
 
     @property
     def prompt_tokens(self) -> int:
-        """Prompt tokens of all generator calls."""
-        return self.draft.prompt_tokens
+        """Prompt tokens of all generator calls, correction included."""
+        extra = self.correction.extra_prompt_tokens if self.correction else 0
+        return self.draft.prompt_tokens + extra
 
     @property
     def completion_tokens(self) -> int:
-        """Generated tokens of all generator calls."""
-        return self.draft.completion_tokens
+        """Generated tokens of all generator calls, correction included."""
+        extra = self.correction.extra_completion_tokens if self.correction else 0
+        return self.draft.completion_tokens + extra
 
 
 class TraceRecord(Record):
@@ -278,6 +362,7 @@ class TraceRecord(Record):
     run_id: str
     experiment_hash: str
     tiny_mode: bool
+    split: Literal["calibration", "eval"] = "eval"  # Traces from before this field: eval.
     gold_answers: tuple[str, ...]
     answerable: bool
     result: PipelineResult
