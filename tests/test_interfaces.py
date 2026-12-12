@@ -20,15 +20,22 @@ from grounded_qa.types import (
     ClaimAction,
     ClaimOutcome,
     Generation,
+    PassageScore,
     PipelineResult,
-    Verdict,
+    SupportLabel,
+    VerificationResult,
 )
 
-VERDICT = Verdict(
+VERDICT = VerificationResult(
     claim=Claim(claim_id=0, text="Paris is in France.", cited_passage_ids=(), sentence_index=0),
-    support_score=0.9,
-    supported=True,
+    score=0.9,
+    label=SupportLabel.SUPPORTED,
+    threshold=0.5,
     best_passage_id="p1",
+    evidence_span=None,
+    scope="retrieved",
+    verifier="minicheck:test",
+    passage_scores=(PassageScore(passage_id="p1", score=0.9, cited=False),),
 )
 
 
@@ -68,7 +75,7 @@ def test_generator_interface_only_writes_text() -> None:
     ("action", "after"), [(ClaimAction.DELETED, VERDICT), (ClaimAction.KEPT, None)]
 )
 def test_only_deleted_claims_lack_a_final_verdict(
-    action: ClaimAction, after: Verdict | None
+    action: ClaimAction, after: VerificationResult | None
 ) -> None:
     with pytest.raises(ValidationError, match="exactly when"):
         ClaimOutcome(before=VERDICT, action=action, after=after)

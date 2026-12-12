@@ -14,7 +14,7 @@ from grounded_qa.pipeline.generator import Generator
 from grounded_qa.pipeline.retriever import Retriever
 from grounded_qa.pipeline.splitter import ClaimSplitter
 from grounded_qa.pipeline.verifier import Verifier
-from grounded_qa.types import CorrectionResult, Generation, ScoredPassage, Verdict
+from grounded_qa.types import CorrectionResult, Generation, ScoredPassage, VerificationResult
 
 
 class CorrectionPolicy(ABC):
@@ -25,7 +25,7 @@ class CorrectionPolicy(ABC):
         self,
         question: str,
         draft: Generation,
-        verdicts: Sequence[Verdict],
+        verdicts: Sequence[VerificationResult],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
         """Correct the draft and return one outcome per verdict, in order.
@@ -43,7 +43,7 @@ class NoCorrectionPolicy(CorrectionPolicy):
         self,
         question: str,
         draft: Generation,
-        verdicts: Sequence[Verdict],
+        verdicts: Sequence[VerificationResult],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
         raise NotImplementedError  # TODO
@@ -56,7 +56,7 @@ class DeletePolicy(CorrectionPolicy):
         self,
         question: str,
         draft: Generation,
-        verdicts: Sequence[Verdict],
+        verdicts: Sequence[VerificationResult],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
         raise NotImplementedError  # TODO
@@ -83,7 +83,7 @@ class RegeneratePolicy(CorrectionPolicy):
         self,
         question: str,
         draft: Generation,
-        verdicts: Sequence[Verdict],
+        verdicts: Sequence[VerificationResult],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
         # TODO: new claims do not map one-to-one to draft claims. Decide how to
@@ -110,7 +110,7 @@ class SelectivePolicy(CorrectionPolicy):
         self,
         question: str,
         draft: Generation,
-        verdicts: Sequence[Verdict],
+        verdicts: Sequence[VerificationResult],
         evidence: Sequence[ScoredPassage],
     ) -> CorrectionResult:
         # TODO: for each unsupported claim, up to `max_repair_rounds` times:

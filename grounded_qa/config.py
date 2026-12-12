@@ -7,6 +7,7 @@ experiment.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from string import Formatter
@@ -178,15 +179,33 @@ class SplitterConfig(Section):
 
 
 class VerifierConfig(Section):
-    """The external claim verifier. There is deliberately no LLM self-judge kind."""
+    """The external claim verifier.
 
-    kind: Literal["minicheck", "nli"]
+    There is deliberately no kind that lets the generator judge itself. `llm_judge`
+    is an ablation with an LLM of another family; `Config` enforces the difference.
+    """
+
+    kind: Literal["minicheck", "nli", "llm_judge"]
     model_name: str
     dtype: Dtype
     support_threshold: float = Field(ge=0, le=1)
+    scope: Literal["cited", "retrieved"]
     batch_size: int = Field(gt=0)
     max_input_tokens: int = Field(gt=0)
+    chunk_tokens: int = Field(gt=0)
+    judge_prompt: str  # Used only by llm_judge.
     splitter: SplitterConfig
+
+    @field_validator("judge_prompt")
+    @classmethod
+    def _judge_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"passage", "claim"})
+
+    @model_validator(mode="after")
+    def _chunks_leave_room_for_the_claim(self) -> VerifierConfig:
+        if self.chunk_tokens >= self.max_input_tokens:
+            raise ValueError("verifier.chunk_tokens must be below verifier.max_input_tokens")
+        return self
 
 
 class PolicyConfig(Section):
@@ -253,6 +272,15 @@ class Config(Section):
     def _verifier_is_external(self) -> Config:
         if self.generator.model_name.lower() == self.verifier.model_name.lower():
             raise ValueError("the generator LLM must not be its own verifier")
+        if self.verifier.kind == "llm_judge":
+            generator, judge = self.generator.model_name, self.verifier.model_name
+            if model_family(generator) == model_family(judge) or model_owner(
+                generator
+            ) == model_owner(judge):
+                raise ValueError(
+                    f"the llm_judge verifier {judge} must come from another model family "
+                    f"and publisher than the generator {generator}"
+                )
         return self
 
     @model_validator(mode="after")
@@ -325,6 +353,21 @@ def _parse_override(override: str) -> dict[str, Any]:
     for key in reversed(dotted.strip().split(".")):
         nested = {key: nested}
     return nested
+
+
+def model_owner(name: str) -> str:
+    """Return the publisher of a Hugging Face model id: "Qwen" for "Qwen/Qwen2.5-7B"."""
+    return name.split("/")[0].lower() if "/" in name else ""
+
+
+def model_family(name: str) -> str:
+    """Return the leading word of a model's name: "qwen" for "Qwen/Qwen2.5-7B-Instruct".
+
+    A cheap check on names only. The verifier also compares the architectures
+    (`model_type`) of both models when it loads.
+    """
+    match = re.match(r"[a-z]+", name.split("/")[-1].lower())
+    return match.group() if match else name.lower()
 
 
 def _require_fields(prompt: str, expected: set[str]) -> str:

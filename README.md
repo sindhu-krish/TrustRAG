@@ -11,9 +11,9 @@ supported, the system abstains. The LLM never judges its own output.
 Besides accuracy, the project measures **harm rate**: how often correction turns a
 correct answer into a wrong one.
 
-> **Status:** the `no_rag` and `vanilla_rag` baselines run end to end. Claim
-> verification, correction, abstention and the demo are still interfaces that raise
-> `NotImplementedError`.
+> **Status:** the `no_rag` and `vanilla_rag` baselines run end to end, and claims can
+> be split and verified. Correction, abstention and the demo are still interfaces
+> that raise `NotImplementedError`.
 
 ## Layout
 

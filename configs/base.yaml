@@ -105,12 +105,28 @@ generator:
     Rewritten sentence:
 
 verifier:
-  kind: minicheck         # minicheck | nli
+  # minicheck | nli | llm_judge. llm_judge is an ablation, never the main method:
+  # it needs an LLM from another family than the generator, such as
+  # microsoft/Phi-3.5-mini-instruct.
+  kind: minicheck
+  # Or lytang/MiniCheck-RoBERTa-Large (at most 512 tokens) or
+  # lytang/MiniCheck-DeBERTa-v3-Large. Bespoke-MiniCheck-7B needs vLLM: not supported.
   model_name: lytang/MiniCheck-Flan-T5-Large
   dtype: float32          # T5 models can overflow in float16
-  support_threshold: 0.5
+  support_threshold: 0.5  # a claim is supported when its score reaches this
+  scope: retrieved        # cited: only the passages a claim cites | retrieved: all passages
   batch_size: 16
-  max_input_tokens: 2048
+  max_input_tokens: 2048  # passage chunk and claim together
+  chunk_tokens: 400       # longer passages are split at sentence ends; the best chunk counts
+  judge_prompt: |-
+    Does the passage support the claim? Answer SUPPORTED if everything the claim says is stated in the passage or follows from it, and NOT_SUPPORTED otherwise.
+
+    Passage:
+    {passage}
+
+    Claim: {claim}
+
+    Answer with one word, SUPPORTED or NOT_SUPPORTED.
   splitter:
     granularity: sentence # sentence | atomic (atomic is not implemented)
     spacy_model: en_core_web_sm  # null, or not installed: the regex splitter

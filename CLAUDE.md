@@ -25,6 +25,10 @@ gate. Abstaining on a correct answer is reported separately, as over-abstention.
   weaken that check.
 - If a paper baseline needs LLM self-judging, build it as a separate, clearly
   named baseline that the main method never imports.
+- `verifier.kind: llm_judge` (`grounded_qa/ablations/llm_judge.py`) is an ablation,
+  never the main method. Its judge must come from another family than the
+  generator: `Config` checks the names and the class checks `model_type`. A test
+  fails if the main pipeline imports `grounded_qa.ablations`.
 
 ## Architecture
 
@@ -63,6 +67,11 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   Deleted claims count as unsupported. Otherwise deletion makes every answer look
   fully supported and the gate never abstains.
 - Supported claims keep their exact wording in the selective policy.
+- MiniCheck is reimplemented from the official code (commit b58b9fa) rather than
+  installed, and a test checks it against the official README's probabilities. Keep
+  its input format: "predict: " + premise + EOS + claim for Flan-T5.
+- Verifier scores are cached per (premise chunk, claim, scoring settings). The
+  threshold and scope are not in the key: changing them reuses every score.
 - Claims keep citation numbers that name no retrieved passage, in `invalid_citations`,
   for citation precision. Only valid ones become `cited_passage_ids`.
 - Generation is greedy unless `generator.temperature` > 0. Every decoding option is
@@ -106,7 +115,8 @@ python scripts/evaluate.py traces/tiny/*.jsonl
 
 Working: config, utils, dataset loaders, offline indexing, the hybrid retriever with
 reranking, the generator, the `no_rag` and `vanilla_rag` baselines with traces and
-answer metrics (EM, token F1, contains), and sentence-level claim splitting. Still
-interfaces that raise `NotImplementedError`: atomic claim splitting (on purpose: see
-`AtomicClaimSplitter`), verification, correction policies, the gate,
-the harm and calibration metrics, and the demo. Search for `TODO`.
+answer metrics (EM, token F1, contains), sentence-level claim splitting, and claim
+verification (MiniCheck, NLI, and the LLM judge ablation). Still interfaces that raise
+`NotImplementedError`: atomic claim splitting (on purpose: see `AtomicClaimSplitter`),
+correction policies, the gate, the harm and calibration metrics, and the demo. Search
+for `TODO`.

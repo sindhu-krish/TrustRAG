@@ -33,6 +33,7 @@ verifier:
   model_name: cross-encoder/nli-deberta-v3-xsmall
   batch_size: 4
   max_input_tokens: 512
+  chunk_tokens: 256
   splitter:
     spacy_model: null     # the regex splitter: no model download
 

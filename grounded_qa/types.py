@@ -132,13 +132,70 @@ class Claim:
         return replace(self, status=status)
 
 
-class Verdict(Record):
-    """The external verifier's judgement of one claim."""
+class SupportLabel(str, Enum):
+    """The verifier's decision about one claim."""
+
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+
+
+VerifierScope = Literal["cited", "retrieved"]
+
+
+class PassageScore(Record):
+    """How well one passage supports a claim: its best chunk's score."""
+
+    passage_id: str
+    score: float = Field(ge=0, le=1)
+    cited: bool  # Whether the claim cites this passage.
+
+
+class VerificationResult(Record):
+    """The external verifier's judgement of one claim.
+
+    `passage_scores` lists every passage that was checked, cited ones first. It
+    is what the citation metrics need: which cited passages support the claim,
+    and whether an uncited one does.
+    """
 
     claim: Claim
-    support_score: float = Field(ge=0, le=1)
-    supported: bool
-    best_passage_id: str | None  # None only when there was no evidence at all.
+    score: float = Field(ge=0, le=1)  # The best passage score, or 0 if none was checked.
+    label: SupportLabel
+    threshold: float = Field(ge=0, le=1)  # `label` is supported when `score` reaches it.
+    best_passage_id: str | None  # None exactly when no passage was checked.
+    evidence_span: str | None  # The best chunk, when the best passage was split.
+    scope: VerifierScope
+    verifier: str  # "<kind>:<model name>", so that traces show which verifier judged.
+    passage_scores: tuple[PassageScore, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> VerificationResult:
+        if (self.score >= self.threshold) != (self.label is SupportLabel.SUPPORTED):
+            raise ValueError("label must be supported exactly when score >= threshold")
+        best = max((p.score for p in self.passage_scores), default=0.0)
+        if self.score != best:
+            raise ValueError("score must be the best passage score")
+        ids = [p.passage_id for p in self.passage_scores]
+        if (self.best_passage_id is None) != (not ids) or (
+            self.best_passage_id is not None and self.best_passage_id not in ids
+        ):
+            raise ValueError("best_passage_id must name a checked passage")
+        return self
+
+    @property
+    def supported(self) -> bool:
+        """Whether the claim counts as supported."""
+        return self.label is SupportLabel.SUPPORTED
+
+    @property
+    def supporting_passage_ids(self) -> tuple[str, ...]:
+        """The checked passages that reach the threshold on their own."""
+        return tuple(p.passage_id for p in self.passage_scores if p.score >= self.threshold)
+
+    @property
+    def supported_by_citation(self) -> bool:
+        """Whether a passage the claim cites reaches the threshold."""
+        return any(p.cited and p.score >= self.threshold for p in self.passage_scores)
 
 
 class ClaimAction(str, Enum):
@@ -152,9 +209,9 @@ class ClaimAction(str, Enum):
 class ClaimOutcome(Record):
     """The history of one draft claim through correction."""
 
-    before: Verdict
+    before: VerificationResult
     action: ClaimAction
-    after: Verdict | None  # None exactly when the claim was deleted.
+    after: VerificationResult | None  # None exactly when the claim was deleted.
 
     @model_validator(mode="after")
     def _deleted_claims_have_no_verdict(self) -> ClaimOutcome:
