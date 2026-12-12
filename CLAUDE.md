@@ -63,6 +63,8 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   Deleted claims count as unsupported. Otherwise deletion makes every answer look
   fully supported and the gate never abstains.
 - Supported claims keep their exact wording in the selective policy.
+- Claims keep citation numbers that name no retrieved passage, in `invalid_citations`,
+  for citation precision. Only valid ones become `cited_passage_ids`.
 - Generation is greedy unless `generator.temperature` > 0. Every decoding option is
   passed explicitly, because Qwen2.5's own generation config samples.
 - Answer metrics strip citation markers like [1] before comparing with gold answers.
@@ -103,7 +105,8 @@ python scripts/evaluate.py traces/tiny/*.jsonl
 ## Status
 
 Working: config, utils, dataset loaders, offline indexing, the hybrid retriever with
-reranking, the generator, and the `no_rag` and `vanilla_rag` baselines with traces and
-answer metrics (EM, token F1, contains). Still interfaces that raise
-`NotImplementedError`: claim splitting, verification, correction policies, the gate,
+reranking, the generator, the `no_rag` and `vanilla_rag` baselines with traces and
+answer metrics (EM, token F1, contains), and sentence-level claim splitting. Still
+interfaces that raise `NotImplementedError`: atomic claim splitting (on purpose: see
+`AtomicClaimSplitter`), verification, correction policies, the gate,
 the harm and calibration metrics, and the demo. Search for `TODO`.

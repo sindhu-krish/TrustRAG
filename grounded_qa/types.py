@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from typing import Literal
 
@@ -91,12 +91,45 @@ class Generation(Record):
     passages_used: int = Field(ge=0)  # The first n passages, numbered [1] to [n].
 
 
-class Claim(Record):
-    """One sentence-level claim taken from an answer."""
+class ClaimStatus(str, Enum):
+    """Where a claim stands in verification and correction."""
 
-    index: int = Field(ge=0)
-    text: str = Field(min_length=1)
-    cited_passage_ids: tuple[str, ...] = ()
+    PENDING = "pending"  # Not verified yet.
+    SUPPORTED = "supported"
+    UNSUPPORTED = "unsupported"
+    REPAIRED = "repaired"  # Rewritten, and the rewrite was verified.
+    DELETED = "deleted"
+
+
+@dataclass(frozen=True)
+class Claim:
+    """One claim taken from an answer: a sentence, or several merged ones.
+
+    `citations` keeps every number written in the answer, in order, so the
+    answer can be rebuilt as it was. Numbers that name no retrieved passage are
+    also listed in `invalid_citations`, for citation precision.
+    """
+
+    claim_id: int  # Position among the answer's claims, from 0.
+    text: str  # Without citation markers.
+    cited_passage_ids: tuple[str, ...]  # From the valid citations, in order.
+    sentence_index: int  # The answer sentence this claim starts at, from 0.
+    status: ClaimStatus = ClaimStatus.PENDING
+    citations: tuple[int, ...] = ()
+    invalid_citations: tuple[int, ...] = ()
+    bullet: bool = False  # Written as a list item.
+
+    def __post_init__(self) -> None:
+        if self.claim_id < 0 or self.sentence_index < 0:
+            raise ValueError("claim_id and sentence_index must not be negative")
+        if not self.text.strip():
+            raise ValueError("a claim needs text")
+        if not set(self.invalid_citations) <= set(self.citations):
+            raise ValueError("invalid_citations must be a subset of citations")
+
+    def with_status(self, status: ClaimStatus) -> Claim:
+        """Return a copy with another status."""
+        return replace(self, status=status)
 
 
 class Verdict(Record):

@@ -34,7 +34,7 @@ verifier:
   batch_size: 4
   max_input_tokens: 512
   splitter:
-    spacy_model: null     # rule-based sentence splitter, no model download
+    spacy_model: null     # the regex splitter: no model download
 
 policy:
   repair_top_k: 3

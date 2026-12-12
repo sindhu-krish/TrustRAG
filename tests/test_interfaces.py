@@ -25,7 +25,7 @@ from grounded_qa.types import (
 )
 
 VERDICT = Verdict(
-    claim=Claim(index=0, text="Paris is in France."),
+    claim=Claim(claim_id=0, text="Paris is in France.", cited_passage_ids=(), sentence_index=0),
     support_score=0.9,
     supported=True,
     best_passage_id="p1",

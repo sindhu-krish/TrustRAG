@@ -170,9 +170,10 @@ class GeneratorConfig(Section):
 
 
 class SplitterConfig(Section):
-    """Sentence-level claim splitting. Nested in `verifier`: it defines its input."""
+    """Claim splitting. Nested in `verifier`, because it defines the verifier's input."""
 
-    spacy_model: str | None
+    granularity: Literal["sentence", "atomic"]
+    spacy_model: str | None  # None: the regex splitter.
     min_claim_words: int = Field(ge=1)
 
 

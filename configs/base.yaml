@@ -112,8 +112,9 @@ verifier:
   batch_size: 16
   max_input_tokens: 2048
   splitter:
-    spacy_model: en_core_web_sm
-    min_claim_words: 3
+    granularity: sentence # sentence | atomic (atomic is not implemented)
+    spacy_model: en_core_web_sm  # null, or not installed: the regex splitter
+    min_claim_words: 3    # shorter sentences are merged into a neighbour
 
 policy:
   kind: selective         # selective | delete | regenerate | none
