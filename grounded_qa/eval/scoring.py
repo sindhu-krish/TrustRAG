@@ -7,7 +7,9 @@ Three answers are scored for every question:
              rates compare it with the draft, so they do not depend on the gate.
 - final:     what is shown after the gate. An abstention scores as wrong.
 
-For the baselines without correction (no_rag, vanilla_rag) all three are the draft.
+For the methods without correction (no_rag, vanilla_rag, self_rag, crag) all three
+are the draft. Their claims come from splitting the answer, and are only scored by
+the independent verifier: the pipeline's own scores exist for verified_rag only.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from grounded_qa.config import EvalConfig
 from grounded_qa.eval.claims import AnswerClaims, ClaimCounts, Rescorer, stored_counts
 from grounded_qa.eval.metrics import citation_rate, exact_match, judge, token_f1
 from grounded_qa.pipeline.gate import has_answer
+from grounded_qa.pipeline.splitter import ClaimSplitter
 from grounded_qa.types import TraceRecord
 
 
@@ -71,11 +74,31 @@ def answer_score(
     )
 
 
-def claim_answers(record: TraceRecord) -> tuple[AnswerClaims, AnswerClaims] | None:
-    """The draft's claims and the shown answer's claims, for verified_rag."""
+def split_answer(record: TraceRecord, splitter: ClaimSplitter) -> AnswerClaims:
+    """The claims of an answer without stored verifications, with its passages."""
+    result = record.result
+    text = (result.final_answer or "") if result.abstained is not True else ""
+    claims = splitter.split(text, result.passages) if text.strip() else []
+    return AnswerClaims(
+        claims=tuple(claims), verifications=(), passages=tuple(h.passage for h in result.passages)
+    )
+
+
+def claim_answers(
+    record: TraceRecord, splitter: ClaimSplitter | None
+) -> tuple[AnswerClaims, AnswerClaims] | None:
+    """The draft's claims and the shown answer's claims.
+
+    For a method without correction they are the same split of its answer, and
+    exist only when a splitter is given (with independent re-scoring); no_rag
+    has no passages and no claims to check.
+    """
     result, correction = record.result, record.result.correction
     if correction is None:
-        return None
+        if splitter is None or result.method == "no_rag":
+            return None
+        answer = split_answer(record, splitter)
+        return answer, answer
     draft = AnswerClaims.of(
         result.claims, result.verifications, [hit.passage for hit in result.passages]
     )
@@ -91,10 +114,22 @@ def claim_answers(record: TraceRecord) -> tuple[AnswerClaims, AnswerClaims] | No
 
 
 def score_records(
-    records: Sequence[TraceRecord], config: EvalConfig, rescorer: Rescorer | None
+    records: Sequence[TraceRecord],
+    config: EvalConfig,
+    rescorer: Rescorer | None,
+    splitter: ClaimSplitter | None = None,
 ) -> list[QuestionScore]:
-    """Score every record. With a rescorer, claims are judged by it, else self-graded."""
-    answers = [claim_answers(record) for record in records]
+    """Score every record. With a rescorer, claims are judged by it, else self-graded.
+
+    `splitter` splits the answers of methods without correction; it is needed
+    exactly when there is a rescorer, since only the rescorer can score them.
+
+    Raises:
+        ValueError: if a splitter comes without a rescorer.
+    """
+    if splitter is not None and rescorer is None:
+        raise ValueError("answers without stored scores can only be re-scored")
+    answers = [claim_answers(record, splitter) for record in records]
     flat = [answer for pair in answers if pair for answer in pair]
     counted = rescorer.counts(flat) if rescorer else [stored_counts(a) for a in flat]
     found = iter(counted)

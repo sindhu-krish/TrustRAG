@@ -217,6 +217,68 @@ validation:
     max_input_tokens: 2048
     batch_size: 4
 
+# External baselines (grounded_qa/baselines/README.md says what is reproduced and
+# what is approximated). They go through the same eval code as the method.
+baselines:
+  self_rag:
+    model_name: selfrag/selfrag_llama2_7b
+    revision: 190261383b0779ff66d2f95a73c7ad267d94b820
+    load_in_4bit: true    # 7B in float16 does not fit a T4 with 10 candidates
+    dtype: float16
+    # Settings of the released PopQA command (run_short_form.py).
+    mode: adaptive_retrieval
+    threshold: 0.2
+    retrieval_score: released  # log-probability ratio, as the code computes it
+    ndocs: 10
+    max_new_tokens: 100
+    use_seqscore: true
+    use_groundness: true
+    use_utility: true
+    w_rel: 1.0
+    w_sup: 1.0
+    w_use: 1.0            # the script's default; the function's own default is 0.5
+    batch_size: 5         # candidates per forward pass
+    add_reflection_tokens: false
+  crag:
+    evaluator_kind: t5
+    # The authors' fine-tuned T5-large, from the Google Drive folder linked in the
+    # CRAG README, unzipped here (or uploaded to Kaggle as a dataset).
+    evaluator_path: data/crag_evaluator
+    evaluator_max_tokens: 512
+    evaluator_batch_size: 8
+    upper_threshold: 0.592   # PopQA, from run_crag_inference.sh
+    lower_threshold: -0.995  # the script negates its --lower_threshold 0.995
+    ndocs: 10
+    decompose_mode: selection  # as run_knowledge_preparation.sh runs it
+    internal_top_n: 3          # select_relevants' top_n in selection mode
+    external_source: corpus    # our retriever in place of web search
+    external_top_k: 10
+    external_top_n: 5
+    keyword_prompt: |-
+      Extract at most three keywords separated by comma from the following dialogues and questions as queries for the web search, including topic background within dialogues and main intent within questions. 
+
+      question: What is Henry Feilden's occupation?
+      query: Henry Feilden, occupation
+
+      question: In what city was Billy Carlson born?
+      query: city, Billy Carlson, born
+
+      question: What is the religion of John Gwynn?
+      query: religion of John Gwynn
+
+      question: What sport does Kiribati men's national basketball team play?
+      query: sport, Kiribati men's national basketball team play
+
+      question: {question}
+      query: 
+    answer_prompt: |-
+      Refer to the following documents, follow the instruction and answer the question.
+
+      Documents: {knowledge}
+
+      Instruction: Answer the question: {question}
+    max_new_tokens: 100
+
 runtime:
   device: cuda            # auto | cpu | cuda | cuda:N
   generator_device: null  # null means: use `device`

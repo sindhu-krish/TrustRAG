@@ -24,8 +24,8 @@ from grounded_qa.utils.trace import read_jsonl
 def rescorer(config: Config, records: list[TraceRecord]) -> tuple[Rescorer | None, str]:
     """The independent claim scorer, and how the report names it."""
     spec = config.eval.faithfulness_verifier
-    if spec is None or not any(r.result.correction for r in records):
-        return None, "the pipeline's own verifier (self-graded)"
+    if spec is None or all(r.result.method == "no_rag" for r in records):
+        return None, "the pipeline's own verifier (self-graded; other methods unscored)"
     from grounded_qa.pipeline.verifier import build_verifier  # Loads torch.
 
     verifier = build_verifier(
@@ -93,7 +93,12 @@ def main() -> None:
         raise SystemExit("the trace files hold no records")
     records = gated(records, args.gate)
     scorer, scorer_name = rescorer(config, records)
-    questions = score_records(records, config.eval, scorer)
+    splitter = None
+    if scorer is not None:
+        from grounded_qa.pipeline.splitter import build_splitter
+
+        splitter = build_splitter(config.verifier.splitter)
+    questions = score_records(records, config.eval, scorer, splitter)
     out = args.out or Path(config.runtime.results_dir) / "main"
     text = write_report(
         out, questions, config.eval, config.runtime.seed, scorer_name, notes(records)

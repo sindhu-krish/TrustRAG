@@ -105,6 +105,10 @@ class HFGenerator(Generator):
         kept = fit_passages(evidence, render, self.count_tokens, self.config.max_input_tokens)
         return self._generate(render(kept), passages_used=len(kept))
 
+    def instructed(self, prompt: str, max_new_tokens: int) -> Generation:
+        """Reply to a prompt written elsewhere (an external baseline's), as a chat turn."""
+        return self._generate(self.chat(prompt), passages_used=0, max_new_tokens=max_new_tokens)
+
     def chat(self, prompt: str) -> str:
         """Wrap a prompt in the model's chat template, ready for the reply."""
         messages = [{"role": "user", "content": prompt}]
@@ -117,15 +121,19 @@ class HFGenerator(Generator):
         """Count the tokens of a fully rendered prompt."""
         return len(self.tokenizer(text, add_special_tokens=False)["input_ids"])
 
-    def _generate(self, prompt: str, passages_used: int) -> Generation:
+    def _generate(
+        self, prompt: str, passages_used: int, max_new_tokens: int | None = None
+    ) -> Generation:
         sampling = self.config.temperature > 0
-        inputs = {"prompt": prompt, "seed": self.seed if sampling else None}
+        inputs: dict[str, Any] = {"prompt": prompt, "seed": self.seed if sampling else None}
+        if max_new_tokens is not None:  # Only then, so older cache entries stay valid.
+            inputs["max_new_tokens"] = max_new_tokens
         result = self.cache.get_or_compute(
-            "generate", inputs, self.config, lambda: self._run_model(prompt)
+            "generate", inputs, self.config, lambda: self._run_model(prompt, max_new_tokens)
         )
         return Generation.model_validate({**result, "passages_used": passages_used})
 
-    def _run_model(self, prompt: str) -> dict[str, Any]:
+    def _run_model(self, prompt: str, max_new_tokens: int | None = None) -> dict[str, Any]:
         """Generate a reply. Returns text and token counts."""
         import torch
 
@@ -137,7 +145,7 @@ class HFGenerator(Generator):
         with torch.inference_mode():
             output = self.model.generate(
                 **encoded,
-                max_new_tokens=self.config.max_new_tokens,
+                max_new_tokens=max_new_tokens or self.config.max_new_tokens,
                 do_sample=sampling,
                 temperature=self.config.temperature if sampling else None,
                 top_p=self.config.top_p if sampling else None,

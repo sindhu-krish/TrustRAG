@@ -322,6 +322,83 @@ class ValidationConfig(Section):
         return self
 
 
+class SelfRagConfig(Section):
+    """Self-RAG (Asai et al., 2024) short-form inference, as in its run_short_form.py.
+
+    The released code compares the LOG-probabilities of [Retrieval] and
+    [No Retrieval] with `threshold`; `retrieval_score: probability` uses the
+    probabilities, as the paper describes. See grounded_qa/baselines/README.md.
+    """
+
+    model_name: str
+    revision: str = Field(pattern=r"^[0-9a-f]{40}$")
+    load_in_4bit: bool
+    dtype: Dtype
+    mode: Literal["adaptive_retrieval", "always_retrieve", "no_retrieval"]
+    threshold: float = Field(ge=0, le=1)
+    retrieval_score: Literal["released", "probability"]
+    ndocs: int = Field(gt=0)  # Passages retrieved, each scored as one candidate.
+    max_new_tokens: int = Field(gt=0)
+    use_seqscore: bool
+    use_groundness: bool
+    use_utility: bool
+    w_rel: float = Field(ge=0)
+    w_sup: float = Field(ge=0)
+    w_use: float = Field(ge=0)
+    batch_size: int = Field(gt=0)
+    # Stand-in models only (tiny mode): add the reflection tokens a model lacks, with
+    # untrained embeddings. The released checkpoint has them; it must stay false.
+    add_reflection_tokens: bool
+
+
+class CragConfig(Section):
+    """CRAG (Yan et al., 2024): retrieval evaluator, three actions, refinement.
+
+    `evaluator_kind: t5` loads the authors' fine-tuned T5-large from
+    `evaluator_path`; `cross_encoder` is a stand-in for tiny mode only, and its
+    scores are not on the scale the thresholds were tuned for.
+    """
+
+    evaluator_kind: Literal["t5", "cross_encoder"]
+    evaluator_path: str  # A local folder (the released weights) or a Hub id.
+    evaluator_max_tokens: int = Field(gt=0)
+    evaluator_batch_size: int = Field(gt=0)
+    upper_threshold: float  # Some passage scores at least this: Correct.
+    lower_threshold: float  # Else some passage scores at least this: Ambiguous.
+    ndocs: int = Field(gt=0)
+    decompose_mode: Literal["selection", "excerption", "fixed_num"]
+    internal_top_n: int = Field(gt=0)  # Strips kept for internal knowledge.
+    external_source: Literal["corpus", "none"]  # What replaces web search.
+    external_top_k: int = Field(gt=0)  # New passages fetched for external knowledge.
+    external_top_n: int = Field(gt=0)  # Strips kept for external knowledge.
+    keyword_prompt: str  # Rewrites the question into a search query.
+    answer_prompt: str
+    max_new_tokens: int = Field(gt=0)
+
+    @field_validator("keyword_prompt")
+    @classmethod
+    def _keyword_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question"})
+
+    @field_validator("answer_prompt")
+    @classmethod
+    def _answer_fields(cls, prompt: str) -> str:
+        return _require_fields(prompt, {"question", "knowledge"})
+
+    @model_validator(mode="after")
+    def _thresholds_are_ordered(self) -> CragConfig:
+        if self.lower_threshold > self.upper_threshold:
+            raise ValueError("crag.lower_threshold must not exceed crag.upper_threshold")
+        return self
+
+
+class BaselinesConfig(Section):
+    """External baselines. The main method never imports them."""
+
+    self_rag: SelfRagConfig
+    crag: CragConfig
+
+
 class RuntimeConfig(Section):
     """Where and how the run executes. Never part of a cache key."""
 
@@ -353,6 +430,7 @@ class Config(Section):
     gate: GateConfig
     eval: EvalConfig
     validation: ValidationConfig
+    baselines: BaselinesConfig
     runtime: RuntimeConfig
 
     @model_validator(mode="after")
@@ -403,6 +481,18 @@ class Config(Section):
         device = self.runtime.generator_device or self.runtime.device
         if self.generator.load_in_4bit and device == "cpu":
             raise ValueError("generator.load_in_4bit needs a CUDA device")
+        if self.baselines.self_rag.load_in_4bit and device == "cpu":
+            raise ValueError("baselines.self_rag.load_in_4bit needs a CUDA device")
+        return self
+
+    @model_validator(mode="after")
+    def _stand_ins_only_in_tiny_mode(self) -> Config:
+        if self.runtime.tiny_mode:
+            return self
+        if self.baselines.self_rag.add_reflection_tokens:
+            raise ValueError("baselines.self_rag.add_reflection_tokens is for tiny mode only")
+        if self.baselines.crag.evaluator_kind != "t5":
+            raise ValueError("the cross_encoder CRAG evaluator is a tiny-mode stand-in only")
         return self
 
     @model_validator(mode="after")

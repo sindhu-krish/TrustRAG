@@ -329,13 +329,15 @@ class GateDecision(Record):
     signal: GateSignal = "support_fraction"  # Traces from before this field used it.
 
 
-Method = Literal["no_rag", "vanilla_rag", "verified_rag"]
+Method = Literal["no_rag", "vanilla_rag", "verified_rag", "self_rag", "crag"]
+BASELINE_METHODS = ("self_rag", "crag")  # External baselines, in grounded_qa/baselines.
 
 
 class PipelineResult(Record):
     """Everything produced for one question.
 
-    The baselines answer with their draft. `verified_rag` also fills the draft's
+    The baselines answer with their draft. The external baselines (self_rag, crag)
+    log their own decisions in `baseline`. `verified_rag` also fills the draft's
     claims and verifications, `correction` and `support_fraction`, and keeps the
     draft, because harm rate compares the draft with the corrected text and must not
     depend on the gate.
@@ -358,6 +360,8 @@ class PipelineResult(Record):
     claims: tuple[Claim, ...] = ()  # The draft's claims, for verified_rag.
     verifications: tuple[VerificationResult, ...] = ()  # One per draft claim.
     correction: CorrectionResult | None = None
+    # What an external baseline decided: retrieval, scores, actions. JSON only.
+    baseline: dict[str, Any] | None = None
     # The gate's signals, for verified_rag. See `pipeline/gate.py`.
     support_fraction: float | None = Field(default=None, ge=0, le=1)
     mean_support_score: float | None = Field(default=None, ge=0, le=1)
@@ -390,6 +394,8 @@ class PipelineResult(Record):
             raise ValueError("verified_rag, and only it, has a correction and a support fraction")
         if len(self.claims) != len(self.verifications):
             raise ValueError("one verification per draft claim")
+        if (self.method in BASELINE_METHODS) != (self.baseline is not None):
+            raise ValueError("the external baselines, and only they, log `baseline`")
         if self.decision is not None and not verified:
             raise ValueError("only verified_rag has a gate decision")
         if self.decision is not None and not self.decision.answer and self.final_answer is not None:

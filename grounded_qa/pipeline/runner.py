@@ -252,29 +252,33 @@ def build_gate(settings: GateConfig) -> AnswerGate | None:
     return ThresholdGate(settings.fixed_threshold, settings.enabled, settings.signal)
 
 
-def build_pipeline(config: Config, method: Method) -> Pipeline:
-    """Create the components a method needs. no_rag loads no index."""
+def build_generator(config: Config, cache: DiskCache) -> HFGenerator:
+    """The configured generator on the generator device."""
+    device = resolve_device(config.runtime.generator_device or config.runtime.device)
+    return HFGenerator(config.generator, device, cache, config.runtime.seed)
+
+
+def build_retriever(config: Config, cache: DiskCache) -> HybridRetriever:
+    """The hybrid retriever over the built index, with its reranker if configured."""
     from grounded_qa.indexing.index import FaissBM25Index  # Imports FAISS.
 
+    reranker = None
+    if config.retriever.reranker_model is not None:
+        reranker = load_reranker(
+            config.retriever.reranker_model,
+            resolve_device(config.runtime.device),
+            config.runtime.rerank_batch_size,
+            config.retriever.reranker_max_tokens,
+        )
+    return HybridRetriever(FaissBM25Index.load(config), config.retriever, cache, reranker)
+
+
+def build_pipeline(config: Config, method: Method) -> Pipeline:
+    """Create the components a method needs. no_rag loads no index."""
     runtime = config.runtime
     cache = DiskCache(runtime.cache_dir, runtime.cache_enabled)
-    generator = HFGenerator(
-        config.generator,
-        resolve_device(runtime.generator_device or runtime.device),
-        cache,
-        runtime.seed,
-    )
-    retriever = None
-    if method != "no_rag":
-        reranker = None
-        if config.retriever.reranker_model is not None:
-            reranker = load_reranker(
-                config.retriever.reranker_model,
-                resolve_device(runtime.device),
-                runtime.rerank_batch_size,
-                config.retriever.reranker_max_tokens,
-            )
-        retriever = HybridRetriever(FaissBM25Index.load(config), config.retriever, cache, reranker)
+    generator = build_generator(config, cache)
+    retriever = build_retriever(config, cache) if method != "no_rag" else None
     correction = None
     if method == "verified_rag":
         splitter = build_splitter(config.verifier.splitter)

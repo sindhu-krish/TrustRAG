@@ -29,6 +29,12 @@ gate. Abstaining on a correct answer is reported separately, as over-abstention.
   draft's mean token log-probability) is a baseline gate for comparison, never the
   method's gate. The runner imports it lazily, only when `gate.record_model_confidence`
   is on.
+- The external baselines in `grounded_qa/baselines/` (Self-RAG, CRAG) judge their own
+  retrieval or generation. The main pipeline never imports them (a test checks it);
+  `run_experiment.py --method self_rag|crag` runs them. Their README says what is
+  reproduced and what is approximated: keep it true when changing them. Their
+  tiny-mode stand-ins (`add_reflection_tokens`, `evaluator_kind: cross_encoder`) are
+  refused outside tiny mode.
 - `verifier.kind: llm_judge` (`grounded_qa/ablations/llm_judge.py`) is an ablation,
   never the main method. Its judge must come from another family than the
   generator: `Config` checks the names and the class checks `model_type`. A test
@@ -154,6 +160,8 @@ python scripts/build_index.py --config configs/tiny.yaml
 python scripts/run_pipeline.py --config configs/tiny.yaml --method vanilla_rag --dataset popqa --n 20
 python scripts/run_pipeline.py --config configs/tiny.yaml --method verified_rag --dataset popqa --n 20
 python scripts/run_experiment.py --config configs/tiny.yaml --datasets popqa,squad_v2 --policies none,rewrite,selective --n 10
+python scripts/run_experiment.py --config configs/tiny.yaml --method self_rag --datasets popqa,squad_v2 --n 5
+python scripts/run_experiment.py --config configs/tiny.yaml --method crag --datasets popqa,squad_v2 --n 5
 python scripts/calibrate_gate.py --config configs/tiny.yaml traces/tiny/verified_rag-*_calibration_*.jsonl
 python scripts/evaluate.py --config configs/tiny.yaml traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
@@ -162,7 +170,8 @@ python scripts/validate_verifier.py --config configs/tiny.yaml
 ## Status
 
 Working: config, utils, dataset loaders, offline indexing, the hybrid retriever with
-reranking, the generator, the `no_rag` and `vanilla_rag` baselines with traces and
+reranking, the generator, the `no_rag` and `vanilla_rag` baselines and the external Self-RAG and CRAG baselines
+(`grounded_qa/baselines/`, tested in tiny mode with stand-ins only) with traces and
 answer metrics (EM, token F1, contains), sentence-level claim splitting, and claim
 verification (MiniCheck, NLI, and the LLM judge ablation), verifier validation, and the
 correction policies (`none`, `rewrite`, `selective` with its ablation flags), the

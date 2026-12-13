@@ -176,14 +176,27 @@ def unsupported_claim_rate(stage: str) -> Metric:
     return claim_rate(stage, "unsupported", "claims")
 
 
+def citing(metric: Metric, stage: str) -> Metric:
+    """None for a group whose answers cite nothing at all: a method that does not cite
+    (CRAG) has no citation quality to measure, rather than a quality of 0."""
+
+    def wrapped(questions: Sequence[QuestionScore]) -> float | None:
+        totals = claim_totals(questions, stage)
+        if totals is None or totals.citations == 0:
+            return None
+        return metric(questions)
+
+    return wrapped
+
+
 def citation_recall(stage: str) -> Metric:
     """ALCE citation recall: share of claims supported by the passages they cite."""
-    return claim_rate(stage, "citation_supported", "claims")
+    return citing(claim_rate(stage, "citation_supported", "claims"), stage)
 
 
 def citation_precision(stage: str) -> Metric:
     """ALCE citation precision: share of valid citations that are needed."""
-    return claim_rate(stage, "precise_citations", "valid_citations")
+    return citing(claim_rate(stage, "precise_citations", "valid_citations"), stage)
 
 
 def invalid_citation_rate(stage: str) -> Metric:

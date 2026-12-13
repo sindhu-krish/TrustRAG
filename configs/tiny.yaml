@@ -52,6 +52,25 @@ eval:
     max_input_tokens: 512
     batch_size: 8
 
+baselines:  # stand-ins, so that the adapters run on CPU: never report the results
+  self_rag:
+    model_name: Qwen/Qwen2.5-0.5B-Instruct
+    revision: 7ae557604adf67be50417f59c2c2f167def9a775
+    load_in_4bit: false
+    dtype: float32
+    ndocs: 3
+    max_new_tokens: 16
+    batch_size: 3
+    add_reflection_tokens: true   # Qwen has none: added with untrained embeddings
+  crag:
+    evaluator_kind: cross_encoder
+    evaluator_path: cross-encoder/ms-marco-MiniLM-L6-v2
+    upper_threshold: 5.0          # MS MARCO logits, not the T5 evaluator's scale
+    lower_threshold: -5.0
+    ndocs: 3
+    external_top_k: 3
+    max_new_tokens: 32
+
 validation:
   aggrefact:
     enabled: false        # gated, and too large for tiny mode
