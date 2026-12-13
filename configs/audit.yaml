@@ -1,0 +1,20 @@
+# The human audit of the automatic metrics (docs/annotation_guide.md).
+#   python scripts/sample_for_audit.py --spec configs/audit.yaml <verified_rag eval traces>
+#   python demo/annotate.py --spec configs/audit.yaml
+#   python scripts/audit_agreement.py --spec configs/audit.yaml --config configs/main.yaml
+#
+# Its own file, not a section of the experiment config: adding a section there
+# would change every experiment hash.
+
+sample_size: 150
+seed: 2026              # the sample's own seed: the same traces always give the same sample
+# Strata are (dataset, policy, outcome). An answer's outcome is the first of these
+# that applies; answers with none of the listed outcomes are not sampled. Corrections
+# come first: a repaired answer the gate withheld counts as repaired, since harm is
+# measured before the gate. "abstained" then holds answers withheld without a repair,
+# rewrite or deletion.
+outcomes: [repaired, rewritten, deleted, abstained, unchanged]
+partial_counts_as: unsupported  # for comparisons with the verifier (see the guide)
+sample_path: data/audit/sample.jsonl
+labels_dir: data/audit/labels   # one <annotator>.jsonl per annotator
+report_dir: data/audit/report

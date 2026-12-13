@@ -14,8 +14,10 @@ TINY = CONFIGS / "tiny.yaml"
 BASE = CONFIGS / "base.yaml"
 
 
-# The ablation specs have their own schema (grounded_qa/ablations/study.py).
-SHIPPED = sorted(p for p in CONFIGS.glob("*.yaml") if not p.name.startswith("ablations"))
+# The ablation and audit specs have their own schemas (grounded_qa/ablations/study.py,
+# grounded_qa/audit/sample.py).
+SPECS = ("ablations", "audit")
+SHIPPED = sorted(p for p in CONFIGS.glob("*.yaml") if not p.name.startswith(SPECS))
 
 
 @pytest.mark.parametrize("path", SHIPPED, ids=lambda path: path.name)

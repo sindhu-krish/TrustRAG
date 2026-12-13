@@ -140,6 +140,15 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   The reference variant must keep main.yaml's experiment hash (a test checks it), so
   the main run's traces are reused. Gate-signal and τ ablations use stored signals only.
 
+- The human audit (`configs/audit.yaml`, `grounded_qa/audit/`, docs/annotation_guide.md)
+  has its own spec file so it changes no experiment hash. It samples eval-split
+  verified_rag traces by (dataset, policy, outcome), with the spec's seed; an answer's
+  outcome is the first in `outcomes` that applies. The annotation app (`demo/annotate.py`)
+  is blind: it never shows verifier labels or scores, the policy or the outcome. Each
+  annotator writes only to `<labels_dir>/<id>.jsonl`, and the latest line per item wins.
+  Item ids belong to one sample: `sample_for_audit.py` refuses to overwrite a sample
+  without `--force`. Audit rates describe the stratified sample, not the population.
+
 - Index folders are named by a hash of the settings that produced them
   (`indexing/layout.py`). Bump `BUILD_VERSION` when a code change makes old indexes
   wrong.
@@ -176,6 +185,9 @@ python scripts/evaluate.py --config configs/tiny.yaml traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
 python scripts/run_ablations.py --spec configs/ablations_tiny.yaml --plan-only
 python scripts/run_ablations.py --spec configs/ablations_tiny.yaml
+python scripts/sample_for_audit.py --spec configs/audit.yaml traces/verified_rag-*.jsonl --gate <gate.json>
+python demo/annotate.py --spec configs/audit.yaml
+python scripts/audit_agreement.py --spec configs/audit.yaml --config configs/main.yaml
 ```
 
 ## Status
@@ -191,7 +203,11 @@ which wires them together, `run_experiment.py`, and fitting the gate threshold. 
 `decision` None; `calibrate_gate.py` fits the thresholds on calibration traces and
 `evaluate.py --gate` applies them. Still interfaces that raise `NotImplementedError`:
 atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, and
-the demo. `evaluate.py` computes every headline metric (correctness, harm and fix,
+the demo (`demo/app.py`). The human audit works: `sample_for_audit.py` draws the
+stratified sample, `demo/annotate.py` collects claim and answer labels from two
+annotators, and `audit_agreement.py` reports Cohen's kappa, the verifier's precision and
+recall against humans, the correctness metric's agreement, and corrections humans
+judged to help or hurt. `evaluate.py` computes every headline metric (correctness, harm and fix,
 faithfulness, ALCE citations, abstention and risk-coverage, cost, bootstrap intervals
 and paired tests) and writes `results.md` and CSVs to `<results_dir>/main/`. `run_ablations.py` estimates
 the GPU time, runs the ablation variants with maximal reuse and writes one table per
