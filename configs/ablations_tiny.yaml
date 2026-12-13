@@ -1,0 +1,83 @@
+# The ablation study in tiny mode: checks that run_ablations.py runs on CPU.
+# Stand-in models throughout. Never report these numbers.
+#   python scripts/run_ablations.py --spec configs/ablations_tiny.yaml
+
+config: tiny.yaml
+overrides: []
+datasets: [popqa, squad2]
+n: 4
+split: eval
+reference: main
+
+variants:
+  main: {}
+  policy_none: {policy.kind: none}
+  policy_rewrite: {policy.kind: rewrite}
+  no_reretrieval: {policy.reretrieval: false}
+  delete_only: {policy.reretrieval: false, policy.repair: false}
+  minicheck_verifier:  # the tiny main verifier is nli-deberta-v3-xsmall
+    verifier.kind: minicheck
+    verifier.model_name: lytang/MiniCheck-Flan-T5-Large
+  llm_judge_verifier:  # another family than the Qwen generator
+    verifier.kind: llm_judge
+    verifier.model_name: HuggingFaceTB/SmolLM2-135M-Instruct
+    verifier.max_input_tokens: 1024
+  k2: {retriever.top_k: 2}
+  k5: {retriever.top_k: 5}
+  small_generator: {generator.model_name: HuggingFaceTB/SmolLM2-135M-Instruct}
+
+ablations:
+  verifier:
+    kind: variants
+    description: The external verifier (stand-ins).
+    variants: {nli: main, minicheck: minicheck_verifier, llm_judge: llm_judge_verifier}
+  reretrieval:
+    kind: variants
+    description: Re-retrieval on or off.
+    variants: {"on": main, "off": no_reretrieval}
+  repair:
+    kind: variants
+    description: Repair against delete-only.
+    variants: {full: main, repair_only: no_reretrieval, delete_only: delete_only}
+  policy:
+    kind: variants
+    description: The correction policy on the same drafts.
+    variants: {none: policy_none, rewrite: policy_rewrite, selective: main}
+  retrieval_depth:
+    kind: variants
+    description: Passages given to the generator.
+    variants: {"k=2": k2, "k=3": main, "k=5": k5}
+  generator_size:
+    kind: variants
+    description: SmolLM2-135M against Qwen2.5-0.5B (stand-ins).
+    variants: {"135M": small_generator, "0.5B": main}
+  gate_signal:
+    kind: gate_signal
+    description: Verifier coverage against model confidence, from stored signals.
+    variant: main
+    signals: [support_fraction, model_confidence]
+    coverages: [0.5, 0.8]
+  tau:
+    kind: tau_sweep
+    description: Fixed thresholds on stored signals.
+    variant: main
+    signals: [support_fraction, model_confidence]
+    thresholds: [0.0, 0.25, 0.5, 0.75, 1.0]
+
+estimate:  # CPU seconds, roughly
+  seconds_per_question:
+    retrieve: 0.2
+    generate: 3.0
+    split: 0.01
+    verify: 0.5
+    model_confidence: 0.5
+  correct_seconds:
+    none: 0.0
+    rewrite: 3.0
+    selective: 2.0
+  rescore_seconds: 1.0
+  load_seconds: 20
+  scale:
+    minicheck_verifier: {verify: 6.0, correct: 2.0}
+    llm_judge_verifier: {verify: 4.0, correct: 2.0}
+    small_generator: {generate: 0.5}

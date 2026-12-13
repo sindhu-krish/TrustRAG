@@ -1,0 +1,121 @@
+# Ablations of the main experiment, run by scripts/run_ablations.py.
+#
+# Every variant is `config` (main.yaml) with the overrides listed under it. The
+# script groups variants that differ only in `policy`, so they correct the same
+# drafts; the disk cache reuses every retrieval, draft and verifier score a variant
+# leaves unchanged; and `main` writes to the main experiment's own trace files, so
+# questions run there are not run again. Pass the same runtime paths (cache, traces)
+# as the main run, for example with --set runtime.cache_dir=...
+#
+# Variants may not change data, index, eval, validation, baselines or runtime: all
+# of them share one index and one independent faithfulness judge.
+
+config: main.yaml
+overrides: []
+datasets: [popqa, hotpotqa, squad2]
+n: 300               # eval questions per dataset: the first 300 of the main run's
+split: eval
+reference: main
+
+variants:
+  main: {}
+
+  # Correction policies, on main's drafts (one group: no extra drafts or scores).
+  policy_none: {policy.kind: none}
+  policy_rewrite: {policy.kind: rewrite}
+  no_reretrieval: {policy.reretrieval: false}
+  delete_only: {policy.reretrieval: false, policy.repair: false}
+
+  # Verifiers. Retrievals and drafts are reused; claims are verified again.
+  # nli: not nli-deberta-v3-large, which is eval.faithfulness_verifier, the judge
+  # of every variant. Its smaller sibling may share some of the judge's biases.
+  nli_verifier:
+    verifier.kind: nli
+    verifier.model_name: cross-encoder/nli-deberta-v3-base
+    verifier.max_input_tokens: 512
+    verifier.batch_size: 32
+  # The LLM judge ablation: another family than the Qwen generator.
+  llm_judge_verifier:
+    verifier.kind: llm_judge
+    verifier.model_name: microsoft/Phi-3.5-mini-instruct
+    verifier.dtype: float16
+    verifier.batch_size: 4
+
+  # Retrieval depth. New retrievals (cheap) and new drafts.
+  k3: {retriever.top_k: 3}
+  k10: {retriever.top_k: 10}
+
+  # Generator size: same family and quantization as main, so only size changes.
+  small_generator: {generator.model_name: Qwen/Qwen2.5-1.5B-Instruct}
+
+ablations:
+  verifier:
+    kind: variants
+    description: >-
+      The external verifier that scores each claim and accepts repairs. Drafts are
+      identical across rows; only verification and correction change.
+    variants: {minicheck: main, nli: nli_verifier, llm_judge: llm_judge_verifier}
+  reretrieval:
+    kind: variants
+    description: Re-retrieval for unsupported claims before repair, on or off.
+    variants: {"on": main, "off": no_reretrieval}
+  repair:
+    kind: variants
+    description: >-
+      Repairing unsupported claims against deleting them. delete_only has neither
+      re-retrieval nor repair; repair_only repairs without re-retrieval.
+    variants: {full: main, repair_only: no_reretrieval, delete_only: delete_only}
+  policy:
+    kind: variants
+    description: >-
+      The correction policy on the same drafts: none (the draft), rewrite
+      (intrinsic self-refine), selective (the method).
+    variants: {none: policy_none, rewrite: policy_rewrite, selective: main}
+  retrieval_depth:
+    kind: variants
+    description: Passages given to the generator (retriever.top_k).
+    variants: {"k=3": k3, "k=5": main, "k=10": k10}
+  generator_size:
+    kind: variants
+    description: Qwen2.5-1.5B-Instruct against the main Qwen2.5-7B-Instruct, both 4-bit.
+    variants: {"1.5B": small_generator, "7B": main}
+  gate_signal:
+    kind: gate_signal
+    description: >-
+      The gate's signal: the share of supported claims (verifier coverage, the
+      method) against the draft's mean token probability (model confidence, a
+      baseline). Computed from main's stored signals; no model is run.
+    variant: main
+    signals: [support_fraction, model_confidence]
+    coverages: [0.5, 0.8]
+  tau:
+    kind: tau_sweep
+    description: >-
+      Fixed gate thresholds τ applied to main's stored signals, offline. The
+      method's threshold is calibrated on the calibration split instead; this
+      shows the trade-off it picks from.
+    variant: main
+    signals: [support_fraction, model_confidence]
+    thresholds: [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+
+# Priors for the GPU-time estimate (seconds per question on Kaggle T4s), used where
+# no earlier trace measured a stage. Rough: the estimate prints which it used.
+estimate:
+  seconds_per_question:
+    retrieve: 0.3
+    generate: 7.0          # Qwen2.5-7B 4-bit, up to 256 new tokens
+    split: 0.05
+    verify: 1.5            # MiniCheck-Flan-T5-Large, ~3 claims x 5 passages
+    model_confidence: 0.8  # one forward pass over prompt and draft
+  correct_seconds:
+    none: 0.0
+    rewrite: 7.0           # one more generation
+    selective: 4.0         # re-retrieval, repairs and their verification
+  rescore_seconds: 0.5     # the faithfulness judge, at report time
+  load_seconds: 180        # loading a group's models
+  scale:                   # variant -> stage -> factor on the prior
+    nli_verifier: {verify: 0.5, correct: 0.8}
+    llm_judge_verifier: {verify: 8.0, correct: 2.5}
+    k3: {generate: 0.85, verify: 0.6}
+    k10: {generate: 1.4, verify: 2.0, model_confidence: 1.8}
+    small_generator: {generate: 0.35, model_confidence: 0.35, correct: 0.5}

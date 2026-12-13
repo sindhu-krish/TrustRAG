@@ -22,8 +22,6 @@ import argparse
 import logging
 import time
 import uuid
-from contextlib import ExitStack
-from pathlib import Path
 from typing import get_args
 
 from tqdm import tqdm
@@ -31,11 +29,11 @@ from tqdm import tqdm
 from grounded_qa.config import Config, DatasetName, load_config
 from grounded_qa.data.registry import Purpose
 from grounded_qa.eval.harness import select_examples, trace_path
-from grounded_qa.pipeline.policies import CorrectionPolicy, build_policy
+from grounded_qa.experiment import done_ids, run_policy_group
 from grounded_qa.pipeline.runner import build_pipeline
 from grounded_qa.types import TraceRecord
 from grounded_qa.utils.seed import seed_everything
-from grounded_qa.utils.trace import TraceWriter, read_jsonl
+from grounded_qa.utils.trace import TraceWriter
 
 POLICIES = ("none", "rewrite", "selective")
 METHODS = ("verified_rag", "self_rag", "crag")
@@ -75,11 +73,6 @@ def policy_configs(
         policy: load_config(config_path, [*overrides, f"policy.kind={policy}"])
         for policy in policies
     }
-
-
-def done_ids(path: Path) -> set[str]:
-    """The example ids already in a trace file."""
-    return {row["result"]["example_id"] for row in read_jsonl(path)} if path.exists() else set()
 
 
 def prepare(config: Config, datasets: list[str]) -> None:
@@ -141,41 +134,12 @@ def main() -> None:
     prepare(base, datasets)
 
     pipeline = build_pipeline(base, "verified_rag")
-    stages = pipeline.correction
-    assert stages is not None  # noqa: S101  build_pipeline made a verified_rag pipeline.
-    policies: dict[str, CorrectionPolicy] = {
-        name: build_policy(configs[name].policy, stages.splitter) for name in names
-    }
     run_id, start = uuid.uuid4().hex[:12], time.perf_counter()
-    for dataset in datasets:
-        examples = select_examples(base, dataset, args.n, args.split)  # type: ignore[arg-type]
-        paths = {
-            name: trace_path(configs[name], "verified_rag", dataset, args.split) for name in names
-        }
-        done = {name: done_ids(path) for name, path in paths.items()}
-        todo = [e for e in examples if any(e.id not in done[name] for name in names)]
-        print(f"{dataset}: {len(examples) - len(todo)} of {len(examples)} questions done")
-        with ExitStack() as stack:
-            writers = {name: stack.enter_context(TraceWriter(path)) for name, path in paths.items()}
-            for example in tqdm(todo, desc=dataset, unit="question"):
-                missing = {name: policies[name] for name in names if example.id not in done[name]}
-                results = pipeline.run_policies(
-                    example.id, example.dataset, example.question, missing
-                )
-                for name, result in results.items():
-                    writers[name].write(
-                        TraceRecord(
-                            run_id=run_id,
-                            experiment_hash=configs[name].experiment_hash(),
-                            tiny_mode=base.runtime.tiny_mode,
-                            split=args.split,
-                            gold_answers=tuple(example.gold_answers),
-                            answerable=example.answerable,
-                            result=result,
-                        )
-                    )
-        for name, path in paths.items():
-            print(f"  {name}: {path}")
+    paths = run_policy_group(
+        pipeline, configs, datasets, args.n, args.split, run_id  # type: ignore[arg-type]
+    )
+    for (name, _), path in paths.items():
+        print(f"  {name}: {path}")
     print(f"Done in {time.perf_counter() - start:.0f} s")
 
 

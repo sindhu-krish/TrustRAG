@@ -131,6 +131,15 @@ around it: trace logger (utils/trace.py), eval harness (eval/)
   `--set runtime.cache_enabled=false`.
 - Results from `tiny.yaml` only show that the code runs. Never report them.
 
+- Ablations (`configs/ablations.yaml`, `scripts/run_ablations.py`,
+  `grounded_qa/ablations/study.py` and `analysis.py`) are overrides of main.yaml.
+  Variants may not change data, index, eval, validation, baselines or runtime, so they
+  share one index and one faithfulness judge. Variants that differ only in `policy`
+  share drafts; the others reuse cache entries through the stage sections in
+  `STAGE_SECTIONS`: keep that table in step with what each stage's cache key covers.
+  The reference variant must keep main.yaml's experiment hash (a test checks it), so
+  the main run's traces are reused. Gate-signal and τ ablations use stored signals only.
+
 - Index folders are named by a hash of the settings that produced them
   (`indexing/layout.py`). Bump `BUILD_VERSION` when a code change makes old indexes
   wrong.
@@ -165,6 +174,8 @@ python scripts/run_experiment.py --config configs/tiny.yaml --method crag --data
 python scripts/calibrate_gate.py --config configs/tiny.yaml traces/tiny/verified_rag-*_calibration_*.jsonl
 python scripts/evaluate.py --config configs/tiny.yaml traces/tiny/*.jsonl
 python scripts/validate_verifier.py --config configs/tiny.yaml
+python scripts/run_ablations.py --spec configs/ablations_tiny.yaml --plan-only
+python scripts/run_ablations.py --spec configs/ablations_tiny.yaml
 ```
 
 ## Status
@@ -182,4 +193,6 @@ which wires them together, `run_experiment.py`, and fitting the gate threshold. 
 atomic claim splitting (on purpose: see `AtomicClaimSplitter`), `run_evaluation`, and
 the demo. `evaluate.py` computes every headline metric (correctness, harm and fix,
 faithfulness, ALCE citations, abstention and risk-coverage, cost, bootstrap intervals
-and paired tests) and writes `results.md` and CSVs to `<results_dir>/main/`. Search for `TODO`.
+and paired tests) and writes `results.md` and CSVs to `<results_dir>/main/`. `run_ablations.py` estimates
+the GPU time, runs the ablation variants with maximal reuse and writes one table per
+ablation and a summary to `<results_dir>/ablations/`; `notebooks/ablations.ipynb` plots them. Search for `TODO`.
